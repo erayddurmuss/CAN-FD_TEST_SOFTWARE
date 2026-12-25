@@ -48,3 +48,18 @@ Komut ve durum çerçeveleri CAN FD biçiminde, BRS kapalı gönderilir. Test ve
 - Projede PC bağlantısının UART/USB pinleri belirlenmemiştir. Geçitte `bench_board_serial_poll()` içinde RX kuyruğundan alınan baytları ana döngüde `bench_board_feed(bytes, len)` ile aktar. `bench_board_serial_write(bytes, len)` içinde baytları geri dönmeden TX kuyruğuna kopyala. Kesmede doğrudan protokol çağırma. Bu zayıf fonksiyonlar varsayılan olarak işlem yapmaz. Seri bağlantıyı saat geçişinden sonra aç. 115200 8N1 hızında 40 kartın düzenli durum trafiği yaklaşık 8320 bayt/s tutar. Komut sonrası yoğunluk için tampon ayır ve taşmayı izle.
 - `bench_board_open_external()` gelecek MCP2518FD sürücüsünün girişidir. Varsayılanı denemeyi reddeder. Yollar 3 ve 4 için osilatörü ve CS hatlarını doğrula. CubeMX şu anda PA4 ve PA15 hatlarını NSS girişleri olarak tanımlıyor. Mevcut 4 bit SPI çerçevesi ve 25 MHz seri saat ayarı da sürücü eklenirken değiştirilmeli.
 - 80 metre hat ve 40 kart üzerinde zamanlama garantisi yoktur. Önce kısa hatta iki kartla 2 Mbit/s ve 64 bayt dene. Osiloskopta bit süreleri, STB ve TDC değerleri ile iki uçtaki sonlandırmayı doğrulayarak mesafeyi, kart sayısını ve hızı ayrı ayrı artır.
+
+## İsteğe bağlı kart kodu testi
+
+`tests/board_emulation.py` Cortex-M7 için derlenmiş denetim ELF’ini Unicorn altında çalıştırır. Test, saat hazır bayraklarını ve FDCAN kayıtlarını bellekte taklit eder. Fiziksel veri yolu, ACK üreten bir alıcı, kesin zamanlama veya IAR’ın kod üretimi bu testin kapsamı dışındadır.
+
+Bulut ortamında envanter eklenmemiş temiz denetim derlemesini kullan. Python ortamında `unicorn==2.1.4` ve `pyelftools==0.32` gerekir. Proje kökünde şu komutları çalıştır. İkinci komutta ilk komutun bildirdiği ELF yolunu kullan.
+
+```sh
+python3 /workspace/.stm32/check-h753.py
+python3 tests/board_emulation.py /path/to/check.elf
+```
+
+Test simge tablosu korunmuş ARM GCC denetim derlemesini bekler. Hız değişimlerinde geciken INIT yanıtını, aynı hızda RX içeriğinin korunmasını, TX onayını, zaman sayacı taşmasını, 64 bayt özel veriyi, hatalı adresi, FIFO taşmasını ve Bus-Off durumunu sınar. FDCAN hız değişirken sürücü INIT yanıtına 4 ms ek süre verir. Komut için TXBTO onayı beklenir. Son veri çerçevesi dâhil, TXBTO görülmeden TX isteğinin kaybolması başarı sayılmaz.
+
+IAR projesinin `EWARM/stm32h753xx_flash.icf` dosyasında CSTACK alanı 1024 bayttır. Testin raporladığı tepe değer yalnızca emülasyonda çalıştırılan GCC yollarındaki bellek yazılarını kapsar. Gerçek seri sürücüyü eklediğinde C-SPY ile kesmeler ve seri çağrı zinciri dâhil en yüksek yığın kullanımını kontrol et. Büyük haberleşme tamponlarını yığına koyma.

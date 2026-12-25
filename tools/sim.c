@@ -25,6 +25,35 @@ static char input[64], output[16384];
 static size_t used;
 static bool overflow;
 
+/* The logic analyzer taps the actual virtual bus, independent of the serial
+ * gateway. The JS driver drains after each command and <=100 ms slice.
+ * 200 data frames + 40 status frames fit without dropping measurements. */
+static uint64_t uptime;
+static uint8_t capture[256][80];
+static unsigned captured;
+
+EXPORT(trace) const uint8_t *sim_trace(void) { return &capture[0][0]; }
+EXPORT(drain) unsigned sim_drain(void) {
+    unsigned count = captured;
+    captured = 0;
+    return count;
+}
+
+static void observe(const BenchFrame *f, uint8_t sender, uint8_t dst, bool dropped) {
+    if (captured >= 256) {
+        overflow = true;
+        return;
+    }
+    uint8_t *record = capture[captured++];
+    memcpy(record, &uptime, 8);
+    memcpy(record + 8, &f->id, 4);
+    record[12] = sender;
+    record[13] = dst;
+    record[14] = f->len;
+    record[15] = (uint8_t)(f->brs | (dropped << 1));
+    memcpy(record + 16, f->data, f->len);
+}
+
 static BenchNode *node(unsigned addr) {
     return addr == 1 ? &gateway.node : &peers[addr - 2];
 }
@@ -58,8 +87,10 @@ static void deliver(void) {
     for (size_t i = 0; i < queued; ++i) {
         const BenchFrame *frame = &queue[i].frame;
         uint8_t sender = queue[i].sender;
-        if ((frame->id & BENCH_DATA_FLAG) && loss_interval &&
-            ++data_count % loss_interval == 0) continue;
+        bool data = (frame->id & BENCH_DATA_FLAG) != 0;
+        bool dropped = data && loss_interval && ++data_count % loss_interval == 0;
+        observe(frame, sender, data ? node(sender)->dst : 0, dropped);
+        if (dropped) continue;
         for (unsigned dest = 1; dest <= size; ++dest) {
             if (!connected[dest] || dest == sender) continue;
             if (frame->brs && node(sender)->rate != node(dest)->rate) continue;
@@ -81,6 +112,7 @@ static bool boot(uint8_t addr) {
 EXPORT(init) bool sim_init(unsigned path, unsigned count) {
     if (path < 1 || path > 4 || count < 1 || count > BENCH_MAX) return false;
     now_us = queued = used = loss_interval = data_count = 0;
+    uptime = captured = 0;
     overflow = false;
     route = (uint8_t)path;
     size = (uint8_t)count;
@@ -135,6 +167,7 @@ EXPORT(step) void sim_step(uint32_t us) {
                 if (delay && delay < advance) advance = delay;
             }
         }
+        uptime += advance;
         now_us += advance;
         us -= advance;
         if (connected[1]) bridge_tick(&gateway, now_us);

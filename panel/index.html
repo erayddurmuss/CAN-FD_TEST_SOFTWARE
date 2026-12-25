@@ -3,193 +3,337 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="dark" />
     <link rel="icon" href="data:," />
-    <title>CAN FD Lab · Test paneli</title>
+    <title>CAN FD Lab · Ölçüm istasyonu</title>
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
     <header>
-      <div class="wrap top">
-        <div class="brand">
-          <svg width="38" height="38" viewBox="0 0 38 38" aria-hidden="true">
-            <rect x="1" y="1" width="36" height="36" rx="10" fill="#41e4cc" />
-            <path
-              d="M7 20h6l3-10 6 18 3-10h6"
-              fill="none"
-              stroke="#072625"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="3"
-            /></svg
-          >CAN FD <span>Lab</span>
-        </div>
-        <nav>
-          <button id="home" aria-current="page"><i data-icon="grid"></i>Test paneli</button
-          ><button id="past"><i data-icon="history"></i>Geçmiş</button>
-        </nav>
-        <div class="tools">
-          <button id="lab" title="Simülasyon ve ağ ayarları">
-            <i data-icon="flask"></i><span>Simülasyon</span><i data-icon="down"></i>
-          </button>
-          <button id="port" class="btn"><i data-icon="plug"></i><span>Seri porta bağlan</span></button>
-          <button id="help" title="Kullanım kılavuzu" aria-label="Kullanım kılavuzu">
-            <i data-icon="help"></i>
-          </button>
-        </div>
+      <div class="brand">
+        <svg width="34" height="32" viewBox="0 0 36 32" aria-hidden="true">
+          <path d="M1 24 11 5H17L7 24Z" fill="#7cd1ff" />
+          <path d="M11 24 21 5H27L17 24Z" fill="#348bff" />
+          <path d="M21 24 29 9 35 24Z" fill="#f5f9ff" />
+        </svg>
+        CAN FD <span>Lab</span>
+      </div>
+      <nav>
+        <button id="home" aria-current="page"><i data-icon="pulse"></i>Ölçüm</button>
+        <button id="past"><i data-icon="history"></i>Test geçmişi</button>
+      </nav>
+      <div class="tools right">
+        <button id="lab" title="Çalışma modu ve ağ ayarları">
+          <i data-icon="flask"></i><span>Simülasyon</span><i data-icon="down"></i>
+        </button>
+        <button id="port"><i data-icon="plug"></i><span>Seri porta bağlan</span></button>
+        <button id="help" title="Kullanım kılavuzu" aria-label="Kullanım kılavuzu">
+          <i data-icon="help"></i>
+        </button>
       </div>
     </header>
-    <main class="wrap">
+    <main>
       <div id="dashboard">
-        <section id="network" class="card">
-          <div class="row">
-            <h2><i data-icon="network"></i>Ağ görünümü</h2>
-            <span id="online" class="tag good"></span>
-            <button id="scan" class="btn small right"><i data-icon="scan"></i>Ağı tara</button>
-          </div>
-          <div id="nodes" aria-label="Düğüm listesi"></div>
-          <div class="legend">
-            <span><b class="dot tx"></b>Kaynak</span><span><b class="dot rx"></b>Hedef</span>
-            <span><b class="dot ok"></b>Çevrimiçi</span><span><b class="dot muted"></b>Çevrimdışı</span>
-            <span class="right" id="nominal">Nominal · 500 kbit/s</span>
-          </div>
-        </section>
-
-        <section id="config" class="card">
-          <div class="row">
-            <h2><i data-icon="sliders"></i>Test ayarları</h2>
-            <button
-              class="right icon"
-              id="defaults"
-              title="Varsayılan ayarlara dön"
-              aria-label="Varsayılan ayarlara dön"
-            >
-              <i data-icon="undo"></i>
+        <div class="toolbar">
+          <div class="actions">
+            <button id="start" form="setup" class="primary">
+              <i data-icon="play"></i><span>Testi başlat</span>
             </button>
+            <button id="stop" class="btn" disabled><i data-icon="stop"></i>Durdur</button>
+            <span class="divider"></span>
+            <button id="scan" class="plain"><i data-icon="scan"></i>Ağı tara</button>
+            <button id="export" class="plain" disabled><i data-icon="export"></i>Sonucu indir</button>
           </div>
-          <form id="setup">
-            <fieldset id="fields">
-              <label>Donanım profili<select id="route"></select></label>
-              <div class="pair split">
-                <label
-                  ><span><b class="dot tx"></b>Kaynak</span
-                  ><select id="src"></select
-                ></label>
-                <button
-                  type="button"
-                  class="icon"
-                  id="swap"
-                  aria-label="Kaynak ve hedefi değiştir"
-                  title="Kaynak ve hedefi değiştir"
-                >
-                  <i data-icon="swap"></i>
-                </button>
-                <label
-                  ><span><b class="dot rx"></b>Hedef</span
-                  ><select id="dst"></select
-                ></label>
-              </div>
-              <div>
-                <div class="row caption">
-                  <span id="bitrate">Veri hızı</span><small id="brs">BRS açık</small>
-                </div>
-                <div class="segments" role="radiogroup" aria-labelledby="bitrate">
-                  <label
-                    ><input type="radio" name="rate" value="2" checked /><span>2 Mbit/s</span></label
-                  >
-                  <label><input type="radio" name="rate" value="5" /><span>5 Mbit/s</span></label>
-                  <label
-                    ><input type="radio" name="rate" value="8" id="fast" /><span>8 Mbit/s</span></label
-                  >
-                </div>
-                <small id="rateNote" hidden>TCAN3413 profilinde 8 Mbit/s kapalı.</small>
-              </div>
-              <div class="pair">
-                <label>Veri boyutu<select id="len"></select></label>
-                <label>Veri deseni<select id="pattern"></select></label>
-              </div>
-              <div class="pair">
-                <label
-                  >Paket sayısı<input
-                    id="count"
-                    type="number"
-                    min="1"
-                    max="1000000"
-                    value="10000"
-                    required
-                /></label>
-                <label
-                  >Gönderim aralığı<span class="unit"
-                    ><input
-                      id="interval"
-                      type="number"
-                      min="500"
-                      max="1000000"
-                      value="1000"
-                      required
-                    /><span>µs</span></span
-                  ></label
-                >
-              </div>
-            </fieldset>
-            <div class="runbox">
-              <div class="row">
-                <span id="estimate">Tahmini süre</span><strong id="time" class="right"></strong>
-              </div>
-              <progress id="progress" value="0" max="1" aria-label="Test ilerlemesi"></progress>
-              <div id="alert" role="alert" hidden></div>
-              <button id="start" class="primary">
-                <i data-icon="play"></i><span>Testi başlat</span>
+          <div class="right run-status">
+            <span id="phase" class="tag" role="status">Beklemede</span>
+            <progress id="progress" value="0" max="1" aria-label="Test ilerlemesi"></progress>
+            <span id="estimate"></span>
+            <span class="divider"></span>
+            <span class="timer"><i data-icon="timer"></i><strong id="time"></strong></span>
+          </div>
+        </div>
+        <div id="alert" role="alert" hidden></div>
+        <div class="station">
+          <section id="config" class="pane">
+            <div class="pane-title">
+              <h2><i data-icon="sliders"></i>Mesaj üreteci</h2>
+              <button
+                id="defaults"
+                class="icon right"
+                title="Varsayılan ayarlara dön"
+                aria-label="Varsayılan ayarlara dön"
+              >
+                <i data-icon="undo"></i>
               </button>
             </div>
-          </form>
-          <button id="export" class="btn" disabled>
-            <i data-icon="export"></i>Sonucu CSV olarak indir
-          </button>
-        </section>
+            <form id="setup">
+              <fieldset id="fields">
+                <div class="section">
+                  <label>Donanım profili<select id="route"></select></label>
+                  <div class="pair split">
+                    <label
+                      ><span><b class="dot tx"></b>Kaynak</span
+                      ><select id="src"></select
+                    ></label>
+                    <button
+                      type="button"
+                      class="icon"
+                      id="swap"
+                      title="Kaynak ve hedefi değiştir"
+                      aria-label="Kaynak ve hedefi değiştir"
+                    >
+                      <i data-icon="swap"></i>
+                    </button>
+                    <label
+                      ><span><b class="dot rx"></b>Hedef</span
+                      ><select id="dst"></select
+                    ></label>
+                  </div>
+                  <button class="action-link" type="button" id="shuffle">
+                    <i data-icon="shuffle"></i>Rastgele düğüm çifti seç
+                  </button>
+                </div>
+                <div class="section">
+                  <div class="row">
+                    <span id="bitrate">Veri hızı</span><span class="small right">BRS açık</span>
+                  </div>
+                  <div class="segments" role="radiogroup" aria-labelledby="bitrate">
+                    <label
+                      ><input type="radio" name="rate" value="2" checked /><span>2 Mbit/s</span></label
+                    >
+                    <label><input type="radio" name="rate" value="5" /><span>5 Mbit/s</span></label>
+                    <label
+                      ><input type="radio" name="rate" value="8" id="fast" /><span>8 Mbit/s</span></label
+                    >
+                  </div>
+                  <small id="rateNote" hidden>TCAN3413 profilinde 8 Mbit/s kapalı.</small>
+                  <div class="pair">
+                    <label
+                      >Paket sayısı<input
+                        id="count"
+                        type="number"
+                        min="1"
+                        max="1000000"
+                        value="10000"
+                        required
+                    /></label>
+                    <label
+                      >Periyot<span class="unit"
+                        ><input
+                          id="interval"
+                          type="number"
+                          min="500"
+                          max="1000000"
+                          value="1000"
+                          required
+                        /><span>µs</span></span
+                      ></label
+                    >
+                  </div>
+                </div>
+                <div class="section data-editor">
+                  <div class="pair">
+                    <label>Veri boyutu<select id="len"></select></label>
+                    <label>Veri deseni<select id="pattern"></select></label>
+                  </div>
+                  <div class="row">
+                    <label id="hexLabel" for="payload">Veri alanı <small>HEX</small></label>
+                    <button
+                      id="randomBytes"
+                      type="button"
+                      class="icon right"
+                      title="Rastgele HEX üret"
+                      aria-label="Rastgele HEX üret"
+                    >
+                      <i data-icon="dice"></i>
+                    </button>
+                    <button
+                      id="copyBytes"
+                      type="button"
+                      class="icon"
+                      title="HEX verisini kopyala"
+                      aria-label="HEX verisini kopyala"
+                    >
+                      <i data-icon="copy"></i>
+                    </button>
+                  </div>
+                  <div class="editor">
+                    <div id="hexOffsets" aria-hidden="true"></div>
+                    <textarea
+                      id="payload"
+                      aria-labelledby="hexLabel"
+                      autocomplete="off"
+                      spellcheck="false"
+                      maxlength="640"
+                      rows="8"
+                      placeholder="01 02 A0 FF"
+                    ></textarea>
+                  </div>
+                  <div class="row small">
+                    <span id="hexHint"></span><span class="right" id="hexCount"></span>
+                  </div>
+                </div>
+              </fieldset>
+              <div class="est row">
+                <i data-icon="timer"></i>Tahmini süre<strong id="expectedTime" class="right"></strong>
+              </div>
+            </form>
+          </section>
 
-        <section id="metrics" class="card">
-          <div class="row">
-            <h2><i data-icon="pulse"></i>Canlı ölçümler</h2>
-            <span id="phase" class="tag" role="status">Beklemede</span>
-            <button id="detail" class="right small"><i data-icon="list"></i>Ayrıntılar</button>
-          </div>
-          <div class="metrics">
-            <div title="Kaynak kontrolcünün TX kuyruğuna kabul ettiği paket sayısı">
+          <section id="scope" class="pane">
+            <div class="pane-title">
+              <h2><i data-icon="pulse"></i>Grafik</h2>
+              <div class="subnav right">
+                <button id="bits" aria-pressed="true">Bit dizisi</button
+                ><button id="packets" aria-pressed="false">Paket akışı</button>
+              </div>
+            </div>
+            <div class="plot">
+              <div id="bitHead" class="row">
+                <span class="key"><em class="tx"></em>Veri önizlemesi</span>
+                <span class="right mono" id="period"></span>
+              </div>
+              <div id="rateHead" class="row" hidden>
+                <span>Paket/sn</span><span class="key right"><em class="tx"></em>TX</span
+                ><span class="key"><em class="rx"></em>RX</span>
+              </div>
+              <div id="plotSpace">
+                <canvas id="graph" role="img" aria-label="Veri bitleri"></canvas>
+                <span id="cursorText" hidden></span>
+              </div>
+              <div id="bitFoot" class="row">
+                <span id="bitCaption">MSB önce</span>
+                <button
+                  class="right icon"
+                  id="prevBytes"
+                  title="Önceki 8 bayt"
+                  aria-label="Önceki 8 bayt"
+                >
+                  <i data-icon="left"></i>
+                </button>
+                <span id="pageBytes" class="mono"></span>
+                <button id="nextBytes" class="icon" title="Sonraki 8 bayt" aria-label="Sonraki 8 bayt">
+                  <i data-icon="right"></i>
+                </button>
+              </div>
+              <div id="rateFoot" class="row" hidden>
+                Kaynak ve hedef sayaçları<span class="right">Son 30 s</span>
+              </div>
+            </div>
+          </section>
+
+          <section id="network" class="pane">
+            <div class="pane-title">
+              <h2><i data-icon="network"></i>Düğüm izleme</h2>
+              <span id="online" class="tag good right"></span>
+            </div>
+            <div id="nodes" aria-label="Düğüm listesi"></div>
+            <div class="legend">
+              <span><b class="dot tx"></b>Kaynak</span><span><b class="dot rx"></b>Hedef</span>
+              <span><b class="dot good"></b>Aktif</span><span><b class="dot muted"></b>Pasif</span>
+            </div>
+          </section>
+
+          <section id="metrics" class="pane">
+            <div title="Kaynağın kuyruğa kabul ettiği paketler">
               <span><i data-icon="upRight" class="tx"></i>TX kuyruğu</span><strong id="tx">0</strong>
             </div>
-            <div title="Hedefte doğrulanan benzersiz paketler">
-              <span><i data-icon="downLeft" class="rx"></i>Alınan</span><strong id="rx">0</strong>
+            <div title="Hedefin doğruladığı paketler">
+              <span><i data-icon="downLeft" class="rx"></i>Alınan RX</span><strong id="rx">0</strong>
             </div>
-            <div title="Duruş onayı sonrası TX ile geçerli RX farkı">
-              <span>Kayıp</span><strong id="loss">—</strong>
+            <div><span>Kayıp</span><strong id="loss">—</strong></div>
+            <div>
+              <span>Yük hızı <small>Mbit/s</small></span
+              ><strong id="speed">—</strong>
             </div>
-            <div title="Kuyruğa alınan test yükünün ortalama hızı">
-              <span>Yük hızı</span><strong id="speed">—</strong><small> Mbit/s</small>
+            <div title="En yüksek örneklenmiş hata sayaçları">
+              <span>TEC / REC</span><strong id="tec">0 / 0</strong>
             </div>
-          </div>
-          <div class="chartTitle row">
-            <span>Paket akışı <span class="muted">(paket/sn)</span></span>
-            <span class="right"><em class="tx"></em>TX</span><span><em class="rx"></em>RX</span>
-          </div>
-          <canvas id="graph" role="img" aria-label="Son 30 saniyedeki TX ve RX paket hızları"></canvas>
-        </section>
+            <div><span>Bus-off</span><strong id="busOff">—</strong></div>
+            <button id="detail" class="icon" title="Ölçüm ayrıntıları" aria-label="Ölçüm ayrıntıları">
+              <i data-icon="list"></i>
+            </button>
+          </section>
 
-        <section id="events" class="card">
-          <div class="row">
-            <h2><i data-icon="terminal"></i>Olay günlüğü</h2>
-            <button class="right small" id="clear"><i data-icon="trash"></i>Temizle</button>
-          </div>
-          <ol id="log" aria-live="polite"></ol>
-        </section>
-      </div>
-
-      <section id="historyView" class="card" hidden>
-        <div class="row">
-          <h2><i data-icon="history"></i>Test geçmişi</h2>
-          <button class="btn right small" id="exportAll"><i data-icon="export"></i>Tümünü indir</button>
+          <section id="monitor" class="pane">
+            <div class="pane-title">
+              <div class="trace-nav">
+                <button id="frames" aria-pressed="true"><i data-icon="table"></i>Mesaj izleme</button>
+                <button id="events" aria-pressed="false">Olay günlüğü</button>
+              </div>
+              <div id="traceTools" class="row right">
+                <label class="search"
+                  ><i data-icon="search"></i
+                  ><input
+                    id="query"
+                    type="search"
+                    aria-label="CAN ID veya düğüm ara"
+                    placeholder="CAN ID veya N01"
+                /></label>
+                <select id="filter" aria-label="Mesaj filtresi">
+                  <option value="all">Tüm mesajlar</option>
+                  <option value="data">Test verisi</option>
+                  <option value="status">Durum</option>
+                  <option value="control">Komutlar</option>
+                  <option value="dropped">Kayıplar</option>
+                </select>
+                <button id="freeze" class="icon" title="Görüntüyü dondur" aria-label="Görüntüyü dondur">
+                  <i data-icon="pause"></i>
+                </button>
+                <button
+                  id="downloadTrace"
+                  class="icon"
+                  title="İzleme CSV dosyası"
+                  aria-label="İzleme CSV dosyası"
+                >
+                  <i data-icon="export"></i>
+                </button>
+              </div>
+              <button class="icon" id="clear" title="Görünümü temizle" aria-label="Görünümü temizle">
+                <i data-icon="trash"></i>
+              </button>
+            </div>
+            <div class="scroll" id="traceScroll">
+              <table class="trace">
+                <thead>
+                  <tr>
+                    <th>Zaman [s]</th>
+                    <th>CAN ID [hex]</th>
+                    <th>Mesaj</th>
+                    <th>Kaynak</th>
+                    <th>Hedef</th>
+                    <th>BRS</th>
+                    <th>DLC</th>
+                    <th>Bayt</th>
+                    <th>Veri [hex]</th>
+                  </tr>
+                </thead>
+                <tbody id="traceRows"></tbody>
+              </table>
+              <p id="noRows" hidden>Filtreyle eşleşen mesaj yok.</p>
+            </div>
+            <ol id="log" hidden aria-live="polite"></ol>
+            <div class="trace-footer row">
+              <span id="traceMode"></span><span class="right" id="traceCount"></span
+              ><button
+                id="previous"
+                class="icon"
+                title="Daha yeni mesajlar"
+                aria-label="Daha yeni mesajlar"
+              >
+                <i data-icon="left"></i></button
+              ><button id="next" class="icon" title="Daha eski mesajlar" aria-label="Daha eski mesajlar">
+                <i data-icon="right"></i>
+              </button>
+            </div>
+          </section>
         </div>
-        <p id="historyInfo">Son 100 test bu tarayıcıda tutulur.</p>
+      </div>
+      <section id="historyView" class="pane" hidden>
+        <div class="pane-title">
+          <h2><i data-icon="history"></i>Test geçmişi</h2>
+          <button class="btn right" id="exportAll"><i data-icon="export"></i>Tümünü indir</button>
+        </div>
+        <p id="historyInfo">Son 100 test, özel HEX verileriyle birlikte bu tarayıcıda tutulur.</p>
         <div class="scroll">
           <table>
             <thead>
@@ -212,15 +356,13 @@
         </div>
         <p id="empty">Henüz test sonucu yok.</p>
       </section>
-
-      <footer>
-        <span id="footerMode">Sanal ağ · Fiziksel ölçüm yapılmıyor</span
-        ><span>CAN FD Lab &nbsp; / &nbsp; v1.0</span>
-      </footer>
     </main>
-
+    <footer>
+      <span id="footerMode">Sanal ağ · Fiziksel ölçüm yapılmıyor</span><span id="channel"></span
+      ><span class="right">CAN FD · 29 bit</span><span>Nominal 500 kbit/s</span><span>v2.0</span>
+    </footer>
     <dialog id="dialog">
-      <div class="row">
+      <div class="pane-title">
         <h2 id="modalTitle"></h2>
         <button class="right icon" id="close" aria-label="Kapat"><i data-icon="x"></i></button>
       </div>
@@ -230,6 +372,7 @@
     <script src="firmware.js"></script>
     <script src="sim.js"></script>
     <script src="controller.js"></script>
+    <script src="instrument.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

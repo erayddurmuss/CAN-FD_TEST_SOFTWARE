@@ -12,7 +12,7 @@
 #define BENCH_STATUS_LEN 48u
 #define BENCH_LEASE_US 2500000u
 
-enum BenchOp { B_SCAN=1, B_PREPARE=2, B_START=3, B_STOP=4, B_KEEP=5, B_RESET=6 };
+enum BenchOp { B_SCAN=1, B_PREPARE=2, B_START=3, B_STOP=4, B_KEEP=5, B_RESET=6, B_PAYLOAD=7 };
 enum BenchState { B_IDLE, B_READY, B_RUNNING, B_DONE, B_STOPPED, B_FAULT };
 enum BenchError { B_OK, B_CONFIG, B_RATE, B_TIMEOUT, B_TRANSMIT, B_BUS_OFF, B_IO };
 
@@ -43,6 +43,9 @@ typedef struct {
     uint32_t last_update, recent_runs[4];
     uint8_t next_slot;
     bool status_pending, status_scheduled;
+    /* One staged upload. PREPARE seals these bytes until the run ends. */
+    uint8_t custom[64], stage_len, stage_mask;
+    uint32_t stage_run, stage_start;
 } BenchNode;
 
 /* Initialize hardware at 2 Mbps before init. Drive receive/tick in one

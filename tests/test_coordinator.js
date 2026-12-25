@@ -13,7 +13,16 @@ const api = vm.runInNewContext(js + '\n({Coordinator, request, OP, crc})', {
   crypto: require('node:crypto').webcrypto,
 });
 const { Coordinator, request, OP, crc } = api;
-const cfg = { src: 1, dst: 40, rate: 2, interval: 1000, count: 5000, len: 64, route: 1, pattern: 0 };
+const cfg = {
+  src: 1,
+  dst: 40,
+  rate: 2,
+  interval: 1000,
+  count: 5000,
+  len: 64,
+  route: 1,
+  pattern: 0,
+};
 
 function setup(size = 40, route = 1) {
   let now = 0;
@@ -187,6 +196,177 @@ function setup(size = 40, route = 1) {
   assert.equal(mgr.result.rx, 100);
   assert.equal(mgr.phase, 'complete');
 }
+// A UART read can include several complete reports for the same address.
+// One bad report must survive a later healthy report before the next tick.
+function patch(line, change) {
+  const bytes = Buffer.from(line.slice(3, 99), 'hex');
+  change(bytes);
+  const body = line.slice(0, 3) + bytes.toString('hex').toUpperCase();
+  return body + crc(body) + '\n';
+}
+
+{
+  const { mgr, lines } = setup();
+  mgr.nodes.clear(); // Rescan discards old heartbeats, never UID history.
+  mgr.ingest(patch(lines[0], (bytes) => (bytes[32] ^= 42)));
+  assert(mgr.conflict);
+  assert.throws(() => mgr.start(cfg), /Kimlik/);
+}
+
+for (const modify of [
+  (b) => {
+    b[0] = 5;
+    b[1] = 5;
+    b[6] = 1;
+  }, // transient bus-off
+  (b) => b.writeUInt32LE(1, 24), // would regress corrupt counter
+  (b) => b.writeUInt32LE(1, 12), // TX at the receiver
+  (b) => {
+    b[2] = 5;
+  }, // inconsistent profile
+  (b) => b.writeUInt32LE(0, 8), // reboot mid-run
+]) {
+  const { mgr, lines, advance } = setup(2);
+  mgr.start({ ...cfg, dst: 2, count: 1000 });
+  advance(350);
+  const latest = lines.findLast((l) => l.startsWith('S02'));
+  mgr.ingest(patch(latest, modify));
+  mgr.ingest(latest);
+  advance(3000);
+  assert.equal(mgr.phase, 'fault', String(modify));
+  assert.equal(mgr.result.lost, null);
+}
+
+{
+  // Serial-buffered reports from a previous test cannot update new test peaks.
+  const { mgr, lines, advance } = setup(2);
+  const c = { ...cfg, dst: 2, count: 25 };
+  mgr.start(c);
+  advance(2000);
+  const previous = lines.findLast((l) => l.startsWith('S01'));
+  mgr.start(c);
+  mgr.ingest(
+    patch(previous, (b) => {
+      b[4] = 222;
+      b[5] = 11;
+    }),
+  );
+  advance(250);
+  const lastSeen = mgr.nodes.get(1).seen;
+  mgr.ingest(previous);
+  assert.equal(mgr.nodes.get(1).seen, lastSeen);
+  advance(2000);
+  assert.equal(mgr.phase, 'complete');
+  assert.equal(mgr.result.tec + mgr.result.rec, 0);
+}
+
+{
+  // Do not accept late READY even if the last status becomes visible
+  // between the final pre-deadline tick and the first post-deadline tick.
+  const { mgr, advance, lines, ops } = setup(2);
+  const idle = lines.findLast((l) => l.startsWith('S02'));
+  const ingest = mgr.ingest.bind(mgr);
+  let delayed;
+  mgr.ingest = (line) => {
+    if (line.startsWith('S02')) {
+      delayed = line;
+      ingest(idle);
+    } else ingest(line);
+  };
+  mgr.start({ ...cfg, dst: 2, count: 1 });
+  advance(2575);
+  ingest(delayed);
+  mgr.tick(mgr.now + 100);
+  assert(!ops.includes(OP.START));
+  assert.equal(mgr.phase, 'stopping');
+}
+
+{
+  // 115200 8N1, independent RX/TX queues, delayed serial reads and writes.
+  // Drop the last node's first RUNNING status in a single-frame test.
+  // Its following heartbeat is still inside the START confirmation window.
+  let now = 0,
+    pcAvailable = 0,
+    wireAvailable = 0,
+    dropped = false;
+  const toGateway = [],
+    toPanel = [];
+  const sim = new BenchSim((line) => {
+    if (!dropped && line.startsWith('S2802')) {
+      dropped = true;
+      return;
+    }
+    wireAvailable = Math.max(now, wireAvailable) + (line.length * 10000) / 115200;
+    toPanel.push([wireAvailable + 80, line]);
+  });
+  const mgr = new Coordinator(
+    (line) => {
+      pcAvailable = Math.max(now, pcAvailable) + (line.length * 10000) / 115200;
+      toGateway.push([pcAvailable + 50, line]);
+    },
+    () => {},
+    () => {},
+  );
+  for (; now < 5000; now++) {
+    while (toGateway.length && toGateway[0][0] <= now) sim.send(toGateway.shift()[1]);
+    sim.step(1);
+    while (toPanel.length && toPanel[0][0] <= now) mgr.ingest(toPanel.shift()[1]);
+    if (now % 25 === 0) mgr.tick(now);
+    if (now === 800) mgr.start({ ...cfg, count: 1 });
+  }
+  assert(dropped);
+  assert.equal(mgr.phase, 'complete');
+  assert.equal(mgr.result.rx, 1);
+}
+
+{
+  const { mgr, ops } = setup(2);
+  const c = { ...cfg, pattern: 4, len: 2, dst: 2 };
+  for (const payload of [undefined, 'AB', [42], [1, -1], [256, 0], [1.1, 2], [1, 2, 3], Array(2)]) {
+    assert.throws(() => mgr.start({ ...c, payload }));
+  }
+  assert.deepEqual(ops, []);
+}
+
+for (const len of [1, 8, 12, 64]) {
+  const { mgr, advance, ops } = setup();
+  const payload = Array.from({ length: len }, (_, i) => (255 - i * 19) & 255);
+  const original = payload.slice();
+  const tx = [];
+  const send = mgr.send;
+  mgr.send = (line) => {
+    tx.push(Buffer.from(line.slice(1, 41), 'hex'));
+    send(line);
+  };
+  mgr.start({ ...cfg, pattern: 4, len, payload, count: 25 });
+  payload[0] = 0;
+  const chunks = Math.ceil(len / 8);
+  assert.deepEqual(ops, [...Array(chunks).fill(OP.PAYLOAD), OP.PREPARE]);
+  for (let i = 0; i < chunks; i++) {
+    assert.deepEqual([...tx[i].subarray(0, 8)], [7, i, len, 0, 0, 0, 0, 1]);
+    assert.equal(tx[i].readUInt32LE(8), mgr.cfg.run);
+    const padded = original.slice(i * 8, 8 * (i + 1));
+    while (padded.length < 8) padded.push(0);
+    assert.deepEqual([...tx[i].subarray(12)], padded);
+  }
+  advance(3000);
+  assert.equal(mgr.phase, 'complete');
+  assert.equal(mgr.result.rx, 25);
+  assert.deepEqual(mgr.result.payload, original);
+}
+
+{
+  const { mgr, advance, ops } = setup();
+  const send = mgr.send;
+  mgr.send = (line) => {
+    if (!line.startsWith('C0701')) send(line);
+  };
+  mgr.start({ ...cfg, pattern: 4, payload: Array(64).fill(0x22) });
+  advance(5500);
+  assert(!ops.includes(OP.START));
+  assert.equal(mgr.phase, 'fault');
+}
+
 console.log(
-  'PASS coordinator: 2/5/8 Mbps, all-ready barrier, offline, stop, reset, loss, bus-off, ID conflict',
+  'PASS coordinator: rates, all-ready, stop, reset, fault latching, serial delays, stale data, custom payload',
 );

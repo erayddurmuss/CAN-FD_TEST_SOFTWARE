@@ -109,11 +109,23 @@ static void test_clock(void)
     assert(bus.statuses == 3); /* repeated scans may not starve higher IDs */
 }
 
+static BenchFrame chunk(uint8_t length, uint8_t index)
+{
+    BenchFrame f = cmd(B_PAYLOAD);
+    f.data[1] = index;
+    f.data[2] = length;
+    memset(f.data + 3, 0, 4);
+    memset(f.data + 12, 0, 8);
+    for (unsigned i = 0; i < 8 && index * 8u + i < length; i++)
+        f.data[12 + i] = (uint8_t)(37 * (index * 8u + i));
+    return f;
+}
+
 static void test_payloads(void)
 {
     static const uint8_t sizes[] = {1,2,3,4,5,6,7,8,12,16,20,24,32,48,64};
     for (unsigned i = 0; i < sizeof sizes; i++) {
-        for (unsigned j = 0; j < 4; j++) {
+        for (unsigned j = 0; j < 5; j++) {
             FakeBus a,b,c;
             BenchNode src = make_node(&a, 1, 1, 0);
             BenchNode dst = make_node(&b, 40, 1, 0);
@@ -121,9 +133,26 @@ static void test_payloads(void)
             BenchFrame f = cmd(B_PREPARE);
             f.data[4] = sizes[i];
             f.data[5] = (uint8_t)j;
+            if (j == 4) {
+                /* Reverse chunk order and retry each chunk. */
+                for (unsigned k = (sizes[i] + 7u) / 8u; k; k--) {
+                    BenchFrame c = chunk(sizes[i], (uint8_t)(k - 1));
+                    bench_receive(&src, &c, 0);
+                    bench_receive(&src, &c, 0);
+                    bench_receive(&dst, &c, 0);
+                    bench_receive(&other, &c, 0);
+                }
+            }
             bench_receive(&src, &f, 0);
             bench_receive(&dst, &f, 0);
             bench_receive(&other, &f, 0);
+            if (j == 4) {
+                BenchFrame late = chunk(sizes[i], 0);
+                late.data[12] ^= 0xff;
+                bench_receive(&src, &late, 0); /* sealed in READY */
+                bench_receive(&src, &f, 0);    /* idempotent PREPARE */
+                assert(src.state == B_READY && a.rates == 1);
+            }
             op(&src, B_START, 0);
             op(&dst, B_START, 0);
             op(&other, B_START, 0);
@@ -138,8 +167,16 @@ static void test_payloads(void)
                     const uint8_t sample[] = {0xbc, 0x9d, 0xfe, 0x2d};
                     assert(!memcmp(sample, a.last.data, sizeof sample));
                 }
+                if (j == 4) {
+                    for (unsigned m = 0; m < sizes[i]; m++)
+                        assert(a.last.data[m] == (uint8_t)(37 * m));
+                    BenchFrame late = chunk(sizes[i], 0);
+                    late.data[8]++;
+                    late.data[12] ^= 0xff;
+                    bench_receive(&dst, &late, now); /* sealed in RUNNING */
+                }
                 BenchFrame bad = a.last;
-                bad.data[0] ^= 0x40;
+                bad.data[sizes[i] - 1] ^= 0x40;
                 bench_receive(&dst, &bad, now);
                 bench_receive(&dst, &a.last, now);
                 bench_receive(&dst, &a.last, now);
@@ -149,6 +186,91 @@ static void test_payloads(void)
             assert(!other.tx && !other.rx && !other.duplicate && !other.corrupt);
         }
     }
+}
+
+static void test_custom_rejections(void)
+{
+    FakeBus bus;
+    BenchNode n = make_node(&bus, 1, 1, 0);
+    BenchFrame f = cmd(B_PREPARE);
+    f.data[4] = 12;
+    f.data[5] = 4;
+    BenchFrame c = chunk(12, 0);
+    BenchFrame tail = chunk(12, 1);
+    /* Invalid indices, length, padding and all reserved bytes. */
+    const uint8_t rejects[][2] = {{1,2},{1,255},{2,0},{2,9},{2,65},
+                                  {3,1},{4,1},{5,1},{6,1},{16,1},{19,1}};
+    for (unsigned i = 0; i < sizeof rejects / sizeof rejects[0]; i++) {
+        BenchFrame bad = tail;
+        bad.data[rejects[i][0]] = rejects[i][1];
+        bench_receive(&n, &bad, 0);
+        assert(n.error == B_CONFIG && n.state == B_FAULT);
+        op(&n, B_RESET, 0);
+    }
+    BenchFrame bad = c;
+    memset(bad.data + 8, 0, 4);
+    bench_receive(&n, &bad, 0);
+    assert(n.error == B_CONFIG);
+    op(&n, B_RESET, 0);
+
+    /* Partial upload cannot be completed by a different run. */
+    bench_receive(&n, &c, 0);
+    bad = tail;
+    bad.data[8]++;
+    bench_receive(&n, &bad, 0);
+    bench_receive(&n, &f, 0);
+    assert(n.error == B_CONFIG && !bus.rates);
+    op(&n, B_RESET, 0);
+
+    /* A conflicting duplicate or inconsistent size faults immediately. */
+    for (unsigned i = 0; i < 2; i++) {
+        bench_receive(&n, &c, 0);
+        bad = c;
+        if (i) bad.data[2] = 16;
+        else bad.data[12] ^= 1;
+        bench_receive(&n, &bad, 0);
+        assert(n.error == B_CONFIG && n.state == B_FAULT);
+        op(&n, B_RESET, 0);
+    }
+
+    for (unsigned i = 0; i < 6; i++) {
+        n = make_node(&bus, 1, 1, 0);
+        bench_receive(&n, &c, 0);
+        bench_receive(&n, &tail, 0);
+        assert(n.state == B_IDLE && !n.run);
+        bad = f;
+        switch (i) {
+        case 0: bad.data[4] = 16; break; /* same chunk count, wrong length */
+        case 1: bad.data[8]++; break;    /* wrong nonce */
+        case 2: op(&n, B_RESET, 0); break;
+        case 3: op(&n, B_STOP, 0); break;
+        case 4: bench_tick(&n, BENCH_LEASE_US); break;
+        case 5: {
+            BenchFrame stop = cmd(B_STOP);
+            memset(stop.data + 8, 0, 4);
+            bench_receive(&n, &stop, 0);
+            break;
+        }
+        }
+        bench_receive(&n, &bad, i == 4 ? BENCH_LEASE_US : 1);
+        assert(!bus.rates && n.error == B_CONFIG);
+    }
+
+    /* A delayed upload for an old accepted run must not claim the buffer. */
+    n = make_node(&bus, 1, 1, 0);
+    op(&n, B_PREPARE, 0);
+    op(&n, B_RESET, 0);
+    bench_receive(&n, &c, 0);
+    bench_receive(&n, &tail, 0);
+    bench_receive(&n, &f, 0);
+    assert(n.state == B_IDLE && bus.rates == 1);
+    c.data[8]++;
+    tail.data[8]++;
+    f.data[8]++;
+    bench_receive(&n, &c, 0);
+    bench_receive(&n, &tail, 0);
+    bench_receive(&n, &f, 0);
+    assert(n.state == B_READY && bus.rates == 2);
 }
 
 static void test_gaps(void)
@@ -205,7 +327,7 @@ static void test_rejections(void)
     assert(n.state == B_IDLE && bus.rates == 0);
 
     const uint8_t rejects[][2] = {{1,3},{2,0},{3,41},{3,1},{4,0},{4,9},{4,63},
-                                  {5,4},{6,2},{12,0},{15,1},{16,243},{19,1}};
+                                  {5,5},{6,2},{12,0},{15,1},{16,243},{19,1}};
     for (unsigned i = 0; i < sizeof rejects / sizeof rejects[0]; i++) {
         f = cmd(B_PREPARE);
         f.data[rejects[i][0]] = rejects[i][1];
@@ -320,10 +442,11 @@ int main(void)
 {
     test_clock();
     test_payloads();
+    test_custom_rejections();
     test_gaps();
     test_rejections();
     test_stop_and_faults();
     test_lease();
-    puts("bench node tests passed (6 suites, 60 payload configurations)");
+    puts("bench node tests passed (7 suites, 75 payload configurations)");
     return 0;
 }

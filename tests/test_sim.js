@@ -166,4 +166,31 @@ cmd(1);
 sim.step(600);
 assert([...status.values()].every((s) => s.state === 0));
 assert.throws(() => sim.online(41, true), RangeError);
+// Capture timestamp, payload and simulated losses at the minimum interval.
+// The returned byte arrays must remain valid when the WASM buffer is reused.
+{
+  const tap = network();
+  const frames = [];
+  tap.sim.onFrame = (f) => frames.push(f);
+  const config = { ...cfg, src: 11, dst: 21, interval: 500, count: 400, pattern: 0, len: 12 };
+  tap.sim.send(command(2, config));
+  tap.sim.step(600);
+  tap.sim.loss(5);
+  tap.sim.send(command(3, config));
+  tap.sim.step(700);
+  const packets = frames.filter((f) => f.brs);
+  assert.equal(packets.length, 400);
+  assert.equal(tap.status.get(21).rx, 320);
+  for (const [i, f] of packets.entries()) {
+    assert.equal(f.us, 601000 + i * 500);
+    assert.equal(f.src, 11);
+    assert.equal(f.dst, 21);
+    assert.equal(f.id & 0xfffff, i);
+    assert.equal(f.dropped, (i + 1) % 5 === 0);
+    assert.deepEqual(
+      [...f.data],
+      Array.from({ length: 12 }, (_, k) => (i + k) & 255),
+    );
+  }
+}
 console.log('PASS 40 nodes, 100000 frames, loss, gateway timeout, health, route guards');

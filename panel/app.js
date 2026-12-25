@@ -1,5 +1,15 @@
 'use strict';
 const paths = {
+  right: 'M9 5l7 7-7 7',
+  left: 'M15 5l-7 7 7 7',
+  shuffle: 'M3 6h3c5 0 7 12 12 12h3m-3-3 3 3-3 3M3 18h3c2 0 3-2 4-3m4-6c1-2 3-3 5-3h2m-3-3 3 3-3 3',
+  timer: 'M12 6a8 8 0 1 0 .01 0M10 2h4m-2 0v4m6 2 2-2m-8 8 3-4',
+  dice: 'M4 3h16l1 1v16l-1 1H4l-1-1V4zM8 8h.2m7.8 0h.2M12 12h.2M8 16h.2m7.8 0h.2',
+  copy: 'M9 9h12v12H9zM5 15H3V3h12v2',
+  table: 'M3 4h18v16H3zM3 9h18M3 14h18M9 9v11',
+  search: 'M11 4a7 7 0 1 0 .01 0M16 16l5 5',
+  pause: 'M8 5v14m8-14v14',
+
   grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
   history: 'M3 4v6h6M3 10a9 9 0 1 1 1 7M12 7v5l3 2',
   flask: 'M9 3h6m-5 0v6L4 19q-1 2 2 2h12q3 0 2-2L14 9V3M7 14h10',
@@ -72,6 +82,7 @@ function log(msg, type = 'info') {
 }
 let toastTimer;
 function toast(msg) {
+  ($('dialog').open ? $('dialog') : document.body).append($('toast'));
   set('toast', msg);
   show('toast', true);
   clearTimeout(toastTimer);
@@ -94,6 +105,11 @@ $('dialog').onclick = (e) => {
   }
 };
 
+const monitor = new Monitor();
+let bitPage = 0,
+  hoverX = null;
+let customText = '',
+  customEdited = false;
 const storageKey = 'canfd-lab.results.v1';
 let results = [],
   size = 40,
@@ -135,6 +151,8 @@ try {
   set('historyInfo', 'Geçmiş bu oturum boyunca tutulacak.');
 }
 function record(r) {
+  // Keep the final frames for review even as idle heartbeats continue.
+  if (sim && !monitor.snapshot) monitor.freeze(true, true);
   r.mode = sim ? 'Simülasyon' : 'Seri port';
   r.lossEvery = sim ? dropEvery : 0;
   r.bad = bench.bad;
@@ -161,6 +179,7 @@ function csv(rows) {
       'Veri Mbit/s',
       'Bayt',
       'Desen',
+      'Özel veri HEX',
       'İstenen paket',
       'Aralık µs',
       'TX kuyruğu',
@@ -192,6 +211,7 @@ function csv(rows) {
       r.rate,
       r.len,
       PATTERNS[r.pattern],
+      r.pattern === 4 && Array.isArray(r.payload) ? r.payload.map(hex).join(' ') : '',
       r.count,
       r.interval,
       r.tx,
@@ -209,6 +229,9 @@ function csv(rows) {
       r.outcome,
       r.issue,
     ]);
+  downloadCSV(values, 'CAN-FD-' + (rows.length === 1 ? rows[0].run : 'gecmis') + '.csv');
+}
+function downloadCSV(values, name) {
   const cell = (v) =>
     '"' +
     String(v ?? '')
@@ -216,7 +239,7 @@ function csv(rows) {
       .replaceAll('"', '""') +
     '"';
   const a = document.createElement('a');
-  a.download = 'CAN-FD-' + (rows.length === 1 ? rows[0].run : 'gecmis') + '.csv';
+  a.download = name;
   a.href = URL.createObjectURL(
     new Blob(['\ufeff', values.map((r) => r.map(cell).join(';')).join('\r\n')], {
       type: 'text/csv;charset=utf-8',
@@ -262,7 +285,108 @@ $('past').onclick = () => tab(true);
 $('home').onclick = () => tab(false);
 $('export').onclick = () => csv([bench.result]);
 $('exportAll').onclick = () => csv(results);
-$('clear').onclick = () => $('log').replaceChildren();
+$('clear').onclick = () => {
+  if (!$('log').hidden) $('log').replaceChildren();
+  else {
+    monitor.reset();
+    drawMonitor(true);
+  }
+};
+$('frames').onclick = () => showEvents(false);
+$('events').onclick = () => showEvents(true);
+$('freeze').onclick = () => {
+  monitor.freeze(!monitor.snapshot);
+  drawMonitor(true);
+};
+function pageTrace(step) {
+  if (!monitor.snapshot) monitor.freeze(true);
+  monitor.page += step;
+  $('traceScroll').scrollTop = 0;
+  drawMonitor(true);
+}
+$('previous').onclick = () => pageTrace(-1);
+$('next').onclick = () => pageTrace(1);
+$('traceScroll').onscroll = () => {
+  if (!monitor.snapshot && $('traceScroll').scrollTop > 10) {
+    monitor.freeze(true);
+    drawMonitor(true);
+  }
+};
+$('query').oninput = $('filter').onchange = () => {
+  monitor.page = 0;
+  $('traceScroll').scrollTop = 0;
+  drawMonitor(true);
+};
+$('downloadTrace').onclick = () => {
+  const kind = sim ? 'Simülasyon' : 'Seri geçit';
+  const titles = ['Mod', ...Array.from(document.querySelectorAll('.trace th'), (th) => th.textContent)];
+  downloadCSV(
+    [
+      titles,
+      ...monitor
+        .filtered()
+        .reverse()
+        .map((f) => [kind, ...frameValues(f)]),
+    ],
+    'CAN-FD-izleme.csv',
+  );
+};
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('HEX verisi kopyalandı.');
+  } catch {
+    toast('Kopyalama izni kapalı. Metni seçip Ctrl+C kullanın.');
+  }
+}
+$('copyBytes').onclick = () => copyText($('payload').value);
+$('randomBytes').onclick = () => {
+  $('pattern').value = 4;
+  customText = dumpBytes(crypto.getRandomValues(new Uint8Array(num('len'))));
+  customEdited = true;
+  changeSettings();
+};
+$('shuffle').onclick = () => {
+  const pool = bench.ids.filter((id) => healthy(bench.visible(id)));
+  if (pool.length < 2) return;
+  const take = () => pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
+  let src = take(),
+    dst = take();
+  if (src === num('src') && dst === num('dst')) [src, dst] = [dst, src];
+  $('src').value = src;
+  $('dst').value = dst;
+  changeSettings();
+};
+function setScope(bits) {
+  $('bits').setAttribute('aria-pressed', bits);
+  $('packets').setAttribute('aria-pressed', !bits);
+  show('bitHead', bits);
+  show('bitFoot', bits);
+  show('rateHead', !bits);
+  show('rateFoot', !bits);
+  $('graph').setAttribute('aria-label', bits ? 'Veri bitleri' : 'Paket akışı');
+  hoverX = null;
+  graph();
+}
+$('bits').onclick = () => setScope(true);
+$('packets').onclick = () => setScope(false);
+$('nextBytes').onclick = () => {
+  bitPage++;
+  graph();
+};
+$('prevBytes').onclick = () => {
+  bitPage--;
+  graph();
+};
+$('graph').onpointermove = (e) => {
+  hoverX = e.offsetX;
+  graph();
+};
+$('graph').onpointerleave = () => {
+  hoverX = null;
+  graph();
+};
+
 function config() {
   return {
     src: num('src'),
@@ -273,6 +397,7 @@ function config() {
     interval: num('interval'),
     len: num('len'),
     pattern: num('pattern'),
+    payload: num('pattern') === 4 ? readHex(customText) : undefined,
   };
 }
 function grid(count) {
@@ -307,10 +432,13 @@ function defaults() {
   options(
     'pattern',
     PATTERNS.map((s, i) => [i, s]),
-    0,
+    4,
   );
   $('setup').elements.rate.value = '2';
   $('count').value = 10000;
+  customEdited = false;
+  bitPage = 0;
+  customText = dumpBytes(seedBytes(num('len')));
   $('interval').value = 1000;
   $('src').value = 1;
   $('dst').value = size;
@@ -325,7 +453,25 @@ function changeSettings() {
   paint();
 }
 $('setup').oninput = (e) => {
+  if (e.target.id === 'payload') {
+    customText = e.target.value;
+    customEdited = true;
+  }
+  if (['len', 'pattern'].includes(e.target.id)) {
+    bitPage = 0;
+    if (!customEdited) customText = dumpBytes(seedBytes(num('len')));
+  }
   if (e.target.id !== 'route') changeSettings();
+};
+$('payload').onblur = () => {
+  const bytes = readHex(customText);
+  if (num('pattern') === 4 && bytes && bytes.length <= 64) {
+    customText = dumpBytes(bytes);
+    $('payload').value = customText;
+  }
+};
+$('payload').onscroll = () => {
+  $('hexOffsets').scrollTop = $('payload').scrollTop;
 };
 $('route').onchange = () => {
   if (sim) setupSim();
@@ -349,9 +495,14 @@ $('defaults').onclick = () => {
 function issueCommand(op) {
   bench.send(request(op));
 }
+function healthy(n) {
+  return !!n && n.state !== 5 && !n.off && !n.error;
+}
 function scan() {
   if (bench.busy || abortedLink) return;
-  scanUntil = bench.now + 800;
+  // A scan must not inherit a previous sweep. Keep UID collision history.
+  bench.nodes.clear();
+  scanUntil = bench.now + 900;
   issueCommand(OP.SCAN);
   paint();
 }
@@ -360,6 +511,10 @@ function setupSim() {
   abortedLink = false;
   bench = new Coordinator((line) => sim.send(line), log, record, size);
   sim = new BenchSim((line) => bench.ingest(line), num('route'), size);
+  monitor.reset();
+  sim.onFrame = (f) => monitor.add(f);
+  $('filter').value = 'all';
+  $('query').value = '';
   offline.forEach((i) => {
     if (i <= size) sim.online(i, false);
   });
@@ -368,8 +523,8 @@ function setupSim() {
   sim.step(510);
   bench.tick(510);
   log('Simülasyon · ' + ROUTES[num('route')] + ' · ' + size + ' sanal düğüm.');
-  changeSettings();
   scan();
+  changeSettings();
 }
 
 // Serial framing never processes a fragment as a complete status.
@@ -399,6 +554,7 @@ class SerialLink {
         const timer = setTimeout(() => serialLost(this), 1100);
         try {
           await this.writer.write(new TextEncoder().encode(line));
+          if (serial === this) monitor.serial(line, Math.floor((performance.now() - this.epoch) * 1000));
         } finally {
           clearTimeout(timer);
         }
@@ -416,6 +572,8 @@ class SerialLink {
         if (done) break;
         for (const ch of decoder.decode(value, { stream: true })) {
           if (ch === '\n') {
+            if (serial === this)
+              monitor.serial(fragment, Math.floor((performance.now() - this.epoch) * 1000));
             manager.ingest(fragment);
             fragment = '';
           } else if (fragment.length < 106) fragment += ch;
@@ -444,6 +602,7 @@ class SerialLink {
 }
 function serialLost(link) {
   if (serial !== link) return;
+  monitor.dirty = true;
   abortedLink = true;
   serial = null;
   bench.disconnected();
@@ -466,6 +625,10 @@ async function connect() {
     paint();
     link = new SerialLink(await navigator.serial.requestPort());
     await link.open();
+    monitor.reset();
+    $('filter').value = 'all';
+    $('query').value = '';
+    link.epoch = performance.now();
     serial = link;
     sim = null;
     abortedLink = false;
@@ -491,27 +654,44 @@ $('port').onclick = async () => {
   if (!serial) return connect();
   const prior = serial;
   serial = null;
+  monitor.dirty = true;
   abortedLink = true;
   connecting = true;
   paint();
   await prior.close();
   connecting = false;
-  setupSim();
+  bench.disconnected();
+  log('Seri port kapatıldı. Simülasyona dönmek için ağ ayarlarını açın.');
+  paint();
 };
 $('setup').onsubmit = (e) => {
   e.preventDefault();
-  if (bench.busy) {
-    bench.stop('', true);
-    paint();
-    return;
-  }
-  if (abortedLink || connecting) return;
+  if (bench.busy || abortedLink || connecting || scanUntil || (!sim && num('route') > 2)) return;
   try {
     bench.start(config());
+    if (monitor.endSnapshot) monitor.freeze(false);
+    if (
+      sim &&
+      monitor.firstTest &&
+      !monitor.snapshot &&
+      $('filter').value === 'all' &&
+      !$('query').value
+    ) {
+      $('filter').value = 'data';
+      monitor.dirty = true;
+    }
+    monitor.firstTest = false;
+    monitor.runStart = monitor.total;
+    monitor.dirty = true;
+    setScope(false);
   } catch (err) {
     toast(err.message);
     log(err.message, 'warn');
   }
+  paint();
+};
+$('stop').onclick = () => {
+  bench.stop('', true);
   paint();
 };
 
@@ -533,7 +713,7 @@ function nodeInfo(id) {
           ['UID', n.uid.match(/.{8}/g).join(' ')],
         ])
       : '<p>Düğüm yanıt vermiyor.</p>') +
-      (!bench.busy && n
+      (!bench.busy && healthy(n)
         ? '<div class="pair"><button id="pickSrc" class="btn tx">Kaynak seç</button><button id="pickDst" class="btn rx">Hedef seç</button></div>'
         : '') +
       (sim
@@ -560,7 +740,10 @@ function nodeInfo(id) {
       sim.online(id, down);
       closeModal();
       log(addr(id) + (down ? ' yeniden bağlandı.' : ' bağlantısı kesildi.'), 'warn');
-      if (!down) bench.nodes.delete(id);
+      if (!down) {
+        bench.nodes.delete(id);
+        if (id === 1) bench.nodes.clear();
+      }
       paint();
     };
 }
@@ -651,7 +834,9 @@ $('help').onclick = () =>
     'Kısa kılavuz',
     '<p><strong>1 · Ağı seçin</strong><br>Simülasyon 40 sanal kartla başlar. Ağ ayarlarından kart sayısını ve yapay paket kaybını değiştirebilirsiniz.</p>' +
       '<p><strong>2 · Uçları belirleyin</strong><br>Düğüm numarasına tıklayıp kaynak veya hedef seçin. Veri hızı tüm hatta uygulanır. Nominal hız 500 kbit/s olarak kalır.</p>' +
-      '<p><strong>3 · Testi çalıştırın</strong><br>Tüm kartlar onay verince veri akışı başlar. Sekmeyi ön planda tutun. Sonuçları Geçmiş bölümünden CSV olarak indirin.</p>' +
+      '<p><strong>3 · Özel veri</strong><br>Özel HEX deseninde baytları 01 AF 0C gibi girin. Boyutla eşleşmeyen veri gönderilmez. Bit grafiği yükün mantıksal önizlemesidir. Fiziksel sinyal veya bit doldurma gösterilmez.</p>' +
+      '<p><strong>4 · Mesaj izleme</strong><br>Bir satıra tıklayarak tüm baytları açın. Görüntüyü dondurmak trafiği durdurmaz. Tampon en son 5.000 kaydı saklar. Test verisi ve Kayıplar filtreleri son testi gösterir. Seri bağlantıda yalnızca geçit komut ve durum kayıtları vardır.</p>' +
+      '<p><strong>5 · Testi çalıştırın</strong><br>Tüm kartlar onay verince veri akışı başlar. Sekmeyi ön planda tutun. Sonuçları Test geçmişi bölümünden CSV olarak indirin.</p>' +
       '<p><strong>Fiziksel bağlantı</strong><br>Seri port 115200 8N1 ağ geçidi bekler. UART/USB sürücüsü ayrıca bağlanmalıdır. SPI profilleri şu an sadece simülasyonda kullanılabilir. Panel donanım anahtarını değiştirmez.</p>',
   );
 
@@ -668,8 +853,22 @@ function graph() {
   const g = canvas.getContext('2d');
   g.setTransform(ratio, 0, 0, ratio, 0, 0);
   g.clearRect(0, 0, w, h);
+  show('cursorText', false);
+  if ($('bits').getAttribute('aria-pressed') === 'true') {
+    const c = bench.cfg || config();
+    const bytes = preview(c);
+    bitPage = Math.max(0, Math.min(bitPage, Math.ceil(c.len / 8) - 1));
+    const offset = bitPage * 8;
+    set('pageBytes', offset + 1 + '–' + Math.min(c.len, offset + 8) + ' / ' + c.len + ' B');
+    $('prevBytes').disabled = !bitPage;
+    $('nextBytes').disabled = offset + 8 >= c.len;
+    set('period', fmt(1000 / c.rate) + ' ns/bit');
+    set('bitCaption', 'Zaman [µs] · MSB önce');
+    renderBits(g, w, h, c, bytes, offset, hoverX);
+    return;
+  }
   g.font = '11px Inter, sans-serif';
-  g.fillStyle = '#8d9eb4';
+  g.fillStyle = '#4f647e';
   const points = [...bench.series.tx, ...bench.series.rx];
   const ymax = Math.max(1000, Math.ceil(Math.max(0, ...points.map((p) => p.rate)) / 400) * 400);
   const t0 = Math.max(0, Math.max(0, ...points.map((p) => p.ms)) - 30000);
@@ -680,7 +879,7 @@ function graph() {
     Y = (v) => bottom - (v * (bottom - 9)) / ymax;
   g.setLineDash([3, 4]);
   g.lineWidth = 1;
-  g.strokeStyle = '#293442';
+  g.strokeStyle = '#cad6e4';
   g.textAlign = 'right';
   for (let i = 0; i <= 4; i++) {
     const v = (i * ymax) / 4,
@@ -732,8 +931,8 @@ function graph() {
     }
     g.stroke();
   }
-  plot('tx', '#48e0c8', []);
-  plot('rx', '#b6a0ff', [6, 5]);
+  plot('tx', '#165add', []);
+  plot('rx', '#e88116', [6, 5]);
   g.restore();
 }
 function paint() {
@@ -766,15 +965,40 @@ function paint() {
   $('scan').disabled = busy || abortedLink || connecting || !!scanUntil;
   $('fast').disabled = c.route % 2 === 0;
   show('rateNote', $('fast').disabled);
-  const count = bench.ids.filter((i) => bench.visible(i)).length;
-  tag('online', count + ' / ' + size + ' aktif', count === size ? 'good' : 'warn');
+  const count = bench.ids.filter((i) => healthy(bench.visible(i))).length;
+  $('shuffle').disabled = count < 2;
+  set('channel', ROUTES[c.route]);
+  const isCustom = c.pattern === 4;
+  const display = preview(bench.cfg || c);
+  $('payload').readOnly = !isCustom;
+  const wanted = isCustom ? customText : dumpBytes(display);
+  if ($('payload').value !== wanted) $('payload').value = wanted;
+  set('hexOffsets', Array.from({ length: Math.ceil(c.len / 8) }, (_, i) => hex(i * 8)).join('\n'));
+  $('payload').setAttribute('aria-invalid', isCustom && (!c.payload || c.len !== display.length));
+  set(
+    'hexHint',
+    isCustom
+      ? !c.payload
+        ? 'Baytları 00–FF biçiminde girin'
+        : 'Sabit veri · MSB önce'
+      : c.pattern === 3 && !bench.cfg
+        ? 'Örnek · Oturumda değişir'
+        : 'İlk paketin önizlemesi',
+  );
+  set('hexCount', display.length + ' / ' + c.len + ' B');
+  set('tec', s.tec + ' / ' + s.rec);
+  set('busOff', s.off ? 'Evet' : r?.issue || !bench.cfg ? '—' : 'Hayır');
+  $('busOff').className = s.off ? 'bad' : '';
+  $('busOff').title = 'Örneklenen durum mesajlarına göre';
+
+  tag('online', count + ' / ' + size + ' aktif', count === size ? 'good right' : 'warn right');
   for (const i of bench.ids) {
     const n = bench.visible(i),
       b = $('node' + i);
     const style =
       'node' +
       (i === c.src ? ' source' : i === c.dst ? ' target' : '') +
-      (!n ? ' off' : n.state === 5 ? ' fault' : '');
+      (!n ? ' off' : !healthy(n) ? ' fault' : '');
     if (b.className !== style) b.className = style;
     const title =
       'Düğüm ' +
@@ -813,7 +1037,7 @@ function paint() {
     $(k).className = (val.length > 7 ? 'compact ' : '') + (k === 'loss' && r?.lost ? 'bad' : '');
   }
   const problems = abortedLink
-    ? 'Ağ geçidi bağlı değil.'
+    ? 'Ağ geçidi bağlı değil. Yeniden bağlanın veya ağ ayarlarından simülasyona dönün.'
     : !sim && c.route > 2
       ? 'MCP2518FD kart sürücüsü bekleniyor.'
       : validate(c, size) || bench.check(c, true);
@@ -823,17 +1047,12 @@ function paint() {
   const estimate = c.count ? 1 + ((c.count - 1) * c.interval) / 1000 : 0;
   const pct = Math.min(1, s.tx / c.count || 0);
   $('progress').value = pct;
-  set('estimate', busy || r ? 'İlerleme · %' + Math.floor(100 * pct) : 'Tahmini gönderim süresi');
-  set('time', (busy || r ? timeLabel(bench.duration()) + ' / ' : '') + timeLabel(estimate));
-  const start = $('start');
-  start.disabled = connecting || bench.phase === 'stopping' || (!busy && (!!problems || !!scanUntil));
-  start.classList.toggle('stop', busy);
-  start.querySelector('span').textContent = busy
-    ? bench.phase === 'stopping'
-      ? 'Durduruluyor…'
-      : 'Testi durdur'
-    : 'Testi başlat';
-  start.querySelector('i').innerHTML = icon(busy ? 'stop' : 'play');
+  set('estimate', '%' + Math.floor(100 * pct));
+  set('time', timeLabel(bench.duration()));
+  set('expectedTime', timeLabel(estimate));
+  $('start').disabled = busy || connecting || !!problems || !!scanUntil;
+  $('stop').disabled = !busy || bench.phase === 'stopping';
+  drawMonitor();
   $('export').disabled = !r;
   graph();
 }
@@ -855,9 +1074,9 @@ setInterval(() => {
   bench.tick(bench.now + passed);
   if (scanUntil && bench.now >= scanUntil) {
     scanUntil = 0;
-    const found = bench.ids.filter((i) => bench.visible(i)).length;
+    const found = bench.ids.filter((i) => healthy(bench.visible(i))).length;
     log(
-      'Ağ taraması tamamlandı · ' + found + ' / ' + size + ' düğüm çevrimiçi.',
+      'Ağ taraması tamamlandı · ' + found + ' / ' + size + ' düğüm aktif.',
       found === size ? 'ok' : 'warn',
     );
   }

@@ -127,14 +127,16 @@ static bool setup_clock(void)
 static void fd_abort(void *ctx)
 {
     FDCAN_HandleTypeDef *h = ctx;
-    (void)HAL_FDCAN_AbortTxRequest(h, h->Instance->TXBRP);
+    (void)HAL_FDCAN_AbortTxRequest(h, h->Instance->TXBRP | data_pending);
     data_pending = 0;
 }
 
 static bool fd_rate(void *ctx, uint8_t rate)
 {
     FDCAN_HandleTypeDef *h = ctx;
-    FDCAN_InitTypeDef cfg = {0};
+    /* Single foreground caller. Keep the full HAL profile off the 1 KiB
+     * IAR stack, including when PREPARE arrives through the serial gateway. */
+    static FDCAN_InitTypeDef cfg;
     cfg.DataPrescaler = 1;
     switch (rate) {
     case 2:
@@ -157,7 +159,19 @@ static bool fd_rate(void *ctx, uint8_t rate)
     if (h->State == HAL_FDCAN_STATE_BUSY) {
         /* A management command is confirmed on the wire before its local
          * execution. Pending old status frames may now be discarded. */
+        if (h->Instance->PSR & FDCAN_PSR_BO) return false;
         fd_abort(h);
+        /* Do not clear message RAM (including queued RX) for the same rate. */
+        if (h->Init.DataTimeSeg1 == cfg.DataTimeSeg1) return true;
+
+        /* HAL_FDCAN_Stop polls INIT only 50 times. Allow the current CAN
+         * frame to finish, then let HAL perform the normal state transition.
+         * SysTick also bounds the wait if the microsecond timer stalls. */
+        uint32_t start_us = TIM2->CNT, start_ms = HAL_GetTick();
+        SET_BIT(h->Instance->CCCR, FDCAN_CCCR_INIT);
+        while (!(h->Instance->CCCR & FDCAN_CCCR_INIT)) {
+            if (TIM2->CNT - start_us >= 4000u || HAL_GetTick() - start_ms >= 5u) break;
+        }
         if (HAL_FDCAN_Stop(h) != HAL_OK) return false;
     }
     if (h->State != HAL_FDCAN_STATE_READY) return false;
@@ -221,14 +235,14 @@ static int fd_send(void *ctx, const BenchFrame *frame)
     if (frame->id == BENCH_CMD_ID) {
         /* Gateway commands only. A PREPARE can reinitialize this controller.
          * Never lose the triggering frame by switching as soon as it queues. */
-        uint32_t started = TIM2->CNT;
-        while (h->Instance->TXBRP & mask) {
-            if (TIM2->CNT - started > 20000u) {
+        uint32_t start_us = TIM2->CNT, start_ms = HAL_GetTick();
+        while ((h->Instance->TXBRP & mask) || !(h->Instance->TXBTO & mask)) {
+            if (TIM2->CNT - start_us >= 20000u || HAL_GetTick() - start_ms >= 21u ||
+                (h->Instance->PSR & FDCAN_PSR_BO)) {
                 (void)HAL_FDCAN_AbortTxRequest(h, mask);
                 return -1;
             }
         }
-        if (!(h->Instance->TXBTO & mask)) return -1;
     }
     return 1;
 }
@@ -257,7 +271,9 @@ static bool fd_health(void *ctx, uint8_t *tec, uint8_t *rec, bool *bus_off)
     *tec = (uint8_t)counters.TxErrorCnt;
     *rec = (uint8_t)(counters.RxErrorCnt | (counters.RxErrorPassive << 7));
     *bus_off = (h->Instance->PSR & FDCAN_PSR_BO) != 0;
-    data_pending &= h->Instance->TXBRP;
+    /* TXBRP clear alone does not confirm transmission. Retain the watchdog
+     * until TXBTO, even after the source has enqueued the last data frame. */
+    data_pending &= ~(h->Instance->TXBTO & ~h->Instance->TXBRP);
     for (uint32_t flags = data_pending; flags && !*bus_off; flags &= flags - 1u) {
         if (TIM2->CNT - data_since[__CLZ(__RBIT(flags))] >= 100000u) return false;
     }

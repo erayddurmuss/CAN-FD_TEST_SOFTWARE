@@ -30,6 +30,22 @@
     }
 
     flush() {
+      const count = this.wasm.drain();
+      if (this.onFrame && count) {
+        const view = new DataView(this.wasm.memory.buffer, this.wasm.trace());
+        for (let i = 0; i < count; i++) {
+          const o = 80 * i;
+          this.onFrame({
+            us: Number(view.getBigUint64(o, true)),
+            id: view.getUint32(o + 8, true),
+            src: view.getUint8(o + 12),
+            dst: view.getUint8(o + 13),
+            data: new Uint8Array(view.buffer, view.byteOffset + o + 16, view.getUint8(o + 14)).slice(),
+            brs: !!(view.getUint8(o + 15) & 1),
+            dropped: !!(view.getUint8(o + 15) & 2),
+          });
+        }
+      }
       const length = this.wasm.read();
       if (length < 0) throw new Error('Sanal veri yolu tamponu doldu.');
       if (!length) return;

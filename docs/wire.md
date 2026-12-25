@@ -1,7 +1,7 @@
 # CAN FD bench v1
 Little endian, all frames extended CAN FD (29 bit); nominal 500 kbit/s fixed, management BRS off.
 One route selected physically for all (1=FDCAN1 TCAN1472, 2=FDCAN2 TCAN3413, 3=SPI3 TCAN1472, 4=SPI1 TCAN3413). IDs 1..40, gateway one of them.
-- 0x60 command len20, broadcast to all. Offsets 0 op (1 scan, 2 prepare, 3 start, 4 stop, 5 keep, 6 reset to idle), 1 rate Mbps (2/5/8), 2 src, 3 dst, 4 payload length (1..8/12/16/20/24/32/48/64), 5 pattern (0 increment, 1 0x55, 2 0xAA, 3 PRBS), 6 route, 7 version=1, 8 uint32 run nonce nonzero, 12 u32 count 1..1000000, 16 u32 interval_us 500..1000000. Scan/reset ignore fields other than version/op. Stop accepts matching run or 0 for emergency. Only PREPARE applies new config, only START from READY for matching run. KEEP for matching run refreshes 2.5s lease while READY/RUNNING. Stop quiesces all, preserves counters. Reset clears fault/run, no active transmissions. All nodes go RUNNING. Source goes DONE after final enqueue, destination may miss data. Host sends stop after final drain. Refuse new prepare while running. Route check mandatory.
+- 0x60 command len20, broadcast to all. Offsets 0 op (1 scan, 2 prepare, 3 start, 4 stop, 5 keep, 6 reset to idle, 7 custom payload), 1 rate Mbps (2/5/8), 2 src, 3 dst, 4 payload length (1..8/12/16/20/24/32/48/64), 5 pattern (0 increment, 1 0x55, 2 0xAA, 3 PRBS, 4 custom), 6 route, 7 version=1, 8 uint32 run nonce nonzero, 12 u32 count 1..1000000, 16 u32 interval_us 500..1000000. Scan/reset ignore fields other than version/op. Stop accepts matching run or 0 for emergency. Only PREPARE applies new config, only START from READY for matching run. KEEP for matching run refreshes 2.5s lease while READY/RUNNING. Stop quiesces all, preserves counters. Reset clears fault/run, no active transmissions. All nodes go RUNNING. Source goes DONE after final enqueue, destination may miss data. Host sends stop after final drain. Refuse new prepare while running. Route check mandatory.
 - 0x100+address status len48 sent periodically (500ms stagger by address), on scan, prepare, start, stop, reset, done/fault. Bytes 0 state (0 idle,1 ready,2 running,3 done,4 stopped,5 fault), 1 error (0 ok,1 config,2 rate,3 timeout,4 tx,5 busoff,6 io), 2 rate, 3 route, 4 TEC, 5 REC, 6 bus_off, 7 version=1, 8 run u32, 12 tx queued u32, 16 received valid unique u32, 20 duplicates u32, 24 corrupt u32, 28 elapsed_us u32, 32..43 UID96, 44..47 reserved. Boot defaults 2Mbps.
 - 0x10000000 | ((run & 255)<<20) | seq, seq zero based, BRS on. Single active source by design, routing by current prepare. Payload is entirely test pattern. Destination validates data, sequence and counts. Fault on bus off, stalled transmit or missing KEEP. Counters are per run.
 - Serial adapter ASCII 115200 8N1. Browser sends C + 40 hex digits of command bytes + LF. Board sends S + 2 hex address digits + 96 hex digits of status bytes + LF. BOTH append 4 hex CRC16 CCITT-FALSE over exact preceding ASCII bytes before LF. Uppercase. No raw frame forwarding to PC. Commands forwarded to local node & bus, statuses to host only.
@@ -17,11 +17,31 @@ Call `bench_receive`, `bench_health` and `bench_tick` serially in one context wi
 3. Wait for every node in READY with matching run ID, rate and route before START. START, KEEP and non-emergency STOP use only the run field after version and opcode validation. A duplicate START never restarts a test. KEEP refreshes the deadline in READY and RUNNING. A gap of 2,500,000 µs latches FAULT even if a later KEEP arrives. A host should send KEEP roughly every 500 ms.
 4. The single source schedules its first frame 1,000 µs after START. Every next deadline is measured from the last successful enqueue, without traffic bursts to make up missed deadlines. Zero from the enqueue callback means retry on a later tick. Persistent backpressure for 100 ms and negative return values fault the node. Bus-off also latches FAULT. Delivery and arbitration latency are independent of the requested period.
 5. STOP prevents further enqueues. Already queued data can remain in the hardware until the adapter drains it. The source reports DONE after the last enqueue. The destination continues validating arriving data until STOP. Wait for FIFO drain, then send STOP and collect STOPPED from the entire group before calculating final loss. A failed node remains in FAULT until a RESET with bus-off cleared. RESET clears the counters and session but preserves the data rate. Run PREPARE again before transmitting.
-6. Periodic status uses a 500 ms period. Commands other than KEEP and significant state transitions schedule a status after `(address - 1) * 12500` µs from the next tick. Events before that slot coalesce into one report of the latest state. A short run can go directly from READY to DONE in the panel. Fault status is only observable when the transport still works. Treat missing replies as failures.
+6. Periodic status uses a 500 ms period. Significant state transitions and commands other than KEEP and PAYLOAD schedule a status after `(address - 1) * 12500` µs from the next tick. Events before that slot coalesce into one report of the latest state. A short run can go directly from READY to DONE in the panel. Fault status is only observable when the transport still works. Treat missing replies as failures.
+
+## Custom bytes (pattern 4)
+
+Before PREPARE, broadcast one PAYLOAD command for each eight-byte block of the requested payload. These commands share the normal CAN ID, serial envelope and CRC, but use the following 20-byte layout.
+
+| Byte offset | Value |
+| --- | --- |
+| 0 | 7 (PAYLOAD) |
+| 1 | Zero-based block index, less than `ceil(length / 8)` |
+| 2 | Total payload length in bytes, one of the supported CAN FD lengths |
+| 3–6 | Zero |
+| 7 | 1 (protocol version) |
+| 8–11 | Same nonzero little-endian run ID as the following PREPARE |
+| 12–19 | Eight bytes in wire order. Right-pad the final short block with zeros. |
+
+A node stages one upload at a time while idle, stopped or done. The first valid block starts a 2.5 s window. Blocks may arrive in any order. Exact repeats are harmless. Conflicting contents for an index, inconsistent declared lengths, invalid indices, nonzero padding or nonzero reserved fields latch a configuration fault. A different run cannot overwrite an upload in progress. A matching STOP, emergency STOP, RESET or timeout discards the staging session. Use a fresh nonce for the next attempt.
+
+After all blocks, send PREPARE with pattern 4 and the exact total length. Each node checks the run ID, length and complete block mask before any rate change. Missing data causes a configuration fault. READY is the confirmation for the whole payload. There is no per-block response. READY and RUNNING nodes ignore later uploads, and recently used run IDs cannot claim the staging buffer. The payload consumes the full requested data area, without padding or a sequence prefix in the transmitted test frame.
+
+For example, serial request `C07000400000000017856341200FE1155000000000CAE` followed by LF stages `00 FE 11 55` for run `0x12345678`. A subsequent PREPARE must specify length 4 and pattern 4.
 
 ## Payload and counters
 
-The sequence occupies the low 20 bits of the identifier. Only one source and one session may transmit at a time. The remaining ID bits carry a marker and a short session tag. There is no sender address in a data frame. Control traffic and foreign session tags do not contribute to test counters. The full requested length remains available for pattern data. For byte index `i` starting at zero the four patterns are:
+The sequence occupies the low 20 bits of the identifier. Only one source and one session may transmit at a time. The remaining ID bits carry a marker and a short session tag. There is no sender address in a data frame. Control traffic and foreign session tags do not contribute to test counters. The full requested length remains available for pattern data. For byte index `i` starting at zero the five patterns are
 
 | Code | Byte value |
 | --- | --- |
@@ -29,6 +49,7 @@ The sequence occupies the low 20 bits of the identifier. Only one source and one
 | 1 | `0x55` |
 | 2 | `0xAA` |
 | 3 | xorshift32 output, one state update per byte |
+| 4 | Exact bytes supplied by PAYLOAD commands, repeated in each frame |
 
 Pattern 3 seeds each frame with `run ^ ((seq + 1) * 0x9e3779b9)`, replacing zero with 1. Use unsigned 32-bit arithmetic throughout. For each byte apply `x ^= x << 13`, then `x ^= x >> 17`, then `x ^= x << 5`, then emit `x & 255`. Run `0x12345678`, sequence 0 begins with `BC 9D FE 2D`.
 

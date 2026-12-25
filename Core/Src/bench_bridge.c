@@ -88,7 +88,7 @@ static bool decode(const char *line, BenchFrame *f)
         if (hi < 0 || lo < 0) return false;
         f->data[i] = (uint8_t)(16 * hi + lo);
     }
-    return f->data[7] == 1 && f->data[0] >= B_SCAN && f->data[0] <= B_RESET;
+    return f->data[7] == 1 && f->data[0] >= B_SCAN && f->data[0] <= B_PAYLOAD;
 }
 
 void bridge_feed(BenchBridge *b, const char *bytes, uint16_t len, uint32_t now_us)

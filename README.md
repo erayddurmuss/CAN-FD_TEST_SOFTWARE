@@ -1,16 +1,24 @@
-# CAN FD Lab
+# CAN FD Lab 2.0
 
 STM32H753VIT6 kartları için Türkçe test paneli, ağ geçidi ve düğüm yazılımı. Simülasyon çevrimdışı çalışır. Gerçek kart bağlantısı için kart kimlikleri, seçilen arayüzün sürücüsü ve fiziksel hat doğrulaması gerekir.
 
 ## İlk deneme
 
-1. ZIP’i aç. Paketteki **CAN-FD-Lab.html** dosyasını bilgisayarda Chrome veya Edge ile aç. Kaynak koddan çalışıyorsan `panel/index.html` de aynı arayüzü açar.
+1. ZIP’i aç. Paketteki **CAN-FD-Lab-v2.html** dosyasını bilgisayarda Chrome veya Edge ile aç. Kaynak koddan çalışıyorsan `panel/index.html` de aynı arayüzü açar.
 2. Üstte **Simülasyon**, ağda **40 / 40 aktif** yazdığını kontrol et. İlk sanal düğüm aynı zamanda ağ geçididir.
-3. **FDCAN1 · TCAN1472** seç. Düğüm 05’i kaynak, 37’yi hedef yap. Düğüm kutularına tıklayarak da seçim yapabilirsin.
-4. **5 Mbit/s**, **64 bayt**, **10.000 paket** ve **1000 µs** seç. **Testi başlat** düğmesine bas. Simülasyonda varsayılan koşullarda 10.000 geçerli RX ve sıfır kayıp beklenir. Hazırlık ve son durum yanıtları gönderim süresine eklenir.
-5. **Ayrıntılar** ile sayaçları incele. **Geçmiş** üzerinden tek testi veya tüm sonuçları CSV olarak indir. Tarayıcı izin verirse son 100 sonuç yerel olarak saklanır.
+3. **FDCAN1 · TCAN1472** seç. Düğüm 05’i kaynak, 37’yi hedef yap. Düğüm kutularına tıklayarak da seçim yapabilirsin. **Rastgele düğüm çifti seç** o anda aktif iki farklı kartı seçer. Her test boyunca kaynak ve hedef sabit kalır.
+4. **5 Mbit/s**, **64 bayt**, **Özel HEX**, **10.000 paket** ve **1000 µs** seç. İlk denemede hazır baytları kullanabilirsin. **Testi başlat** düğmesine bas. Simülasyonda varsayılan koşullarda 10.000 geçerli RX ve sıfır kayıp beklenir. Hazırlık ve son durum yanıtları gönderim süresine eklenir.
+5. Sayaçların sağındaki ayrıntı simgesine tıkla. **Test geçmişi** üzerinden tek testi veya tüm sonuçları CSV olarak indir. Tarayıcı izin verirse son 100 sonuç özel HEX içeriğiyle birlikte yerel olarak saklanır.
 
 Hata senaryosu için **Simülasyon** menüsünde her 10 paketten birini düşür. Aynı testte 9.000 geçerli RX ve 1.000 kayıp beklenir. Bir düğüme tıklayıp **Çevrimdışı yap** seçeneğini de deneyebilirsin. Beklenen bir düğüm yoksa yeni test başlayamaz. **Ağı sıfırla** simülasyonda bütün kartları yeniden başlatır ve yapay kaybı kaldırır.
+
+## Ölçüm ekranı
+
+- **Mesaj üreteci** bölümünde 8 bayt seçip `DE AD BE EF 01 23 45 67` yazabilirsin. Boşluksuz yazım ve `0x` öneki kabul edilir. Seçilen boyla uyuşmayan veya geçersiz HEX dizisi testi engeller. Zar simgesi tek bir rastgele yük üretir. Özel HEX her pakette aynı baytları gönderir. Her paket için farklı veri istiyorsan **Sözde rastgele** desenini seç.
+- **Bit dizisi** ilk paketin veri alanını sekizer bayt gösterir. Zaman ekseni seçili veri hızından hesaplanır. Bit doldurma, başlık, CRC ve fiziksel gerilimler bu önizlemede yer almaz. **Paket akışı** kaynak ve hedefin durum raporlarından ayrı ayrı hesaplanır. Test sürerken son raporların zamanları farklı olabildiği için TX ile RX arasında geçici fark olabilir.
+- **Mesaj izleme** simülasyonda sanal CAN çerçevelerini gösterir. Satırı açarak tüm veriyi incele. CAN ID veya `N05` gibi düğüm adıyla ara. **Test verisi** ve **Kayıplar** filtreleri son testi kapsar. **Tüm mesajlar** önceki oturumları da içerebilir. Kaydırma veya duraklatma düğmesi görünümü dondurur. Test tamamlandığında ekran son kayıtları tutar. Oynat simgesi canlı takibe döner.
+- Mesaj tablosu en yeni 5.000 çerçeveyi saklar. İzleme CSV’si filtreye uyan tampon içeriğini eskiden yeniye verir. Uzun testlerde bütün paketleri kapsamayabilir. **Sonucu indir** tüm testin son sayaçlarını verir. **Olay günlüğü** komut akışını ve uyarıları gösterir.
+- Seri portta panel yalnızca geçit protokolünün komut ve durum mesajlarını görür. Zaman damgaları PC tarafındadır. Ham CAN trafiği kaydı için ayrı bir dinleme arayüzü gerekir. Panel anahtarı veya fiziksel bağlantıyı değiştiremez.
 
 ## Komut akışı
 
@@ -25,6 +33,10 @@ sequenceDiagram
     G->>N: Durum isteği
     N-->>G: Adres, UID, profil, sayaçlar
     G-->>P: CRC denetimli durum satırları
+    opt Özel HEX
+        P->>G: PAYLOAD (en fazla 8 parça)
+        G->>N: PAYLOAD
+    end
     P->>G: PREPARE (oturum, uçlar, hız, yük, adet, aralık)
     G->>N: PREPARE
     N-->>P: Geçit üzerinden READY
@@ -46,7 +58,7 @@ sequenceDiagram
 - Panel, 1’den başlayan ardışık adresleri bekler. Beklenen kart sayısı 2–40 arasında seçilir. Her ağda bir geçit bulunur ve o kart da kaynak veya hedef olabilir. Tarama yalnızca protokolü çalıştıran, adresi atanmış kartları gösterir. Hatta sessiz kalan veya başka bir protokol kullanan cihazları keşfedemez.
 - Nominal hız 500 kbit/s olarak sabit tutulur. Yönetim mesajlarında BRS kapalıdır. Veri fazı tüm ağa tek seferde uygulanır. Aynı anda bir kaynak gönderir. CAN yayın ortamında bütün kartlar çerçeveyi görebilir. Sadece oturumda seçilen hedef veriyi doğrulayıp sayar.
 - Panel sekmesini ön planda tut. Düğümler 2,5 saniye boyunca geçerli devam komutu almazsa testi keser. Bağlantı kopması, adres çakışması veya eksik son yanıt durumunda sonuç doğrulanmış kabul edilmez. Fiziksel Bus-Off veya donanım hatası kartı beklemeye alabilir.
-- Kaynak, 1–1.000.000 paket arasında gönderim yapabilir. Aralık 500 µs ile 1 s arasındadır. Desteklenen CAN FD veri boyları 1–8, 12, 16, 20, 24, 32, 48 ve 64 bayttır. Artan sayaç, sabit 0x55, sabit 0xAA ve tekrarlanabilir sözde rastgele desenler desteklenir.
+- Kaynak, 1–1.000.000 paket arasında gönderim yapabilir. Aralık 500 µs ile 1 s arasındadır. Desteklenen CAN FD veri boyları 1–8, 12, 16, 20, 24, 32, 48 ve 64 bayttır. Özel HEX, artan sayaç, sabit 0x55, sabit 0xAA ve oturum numarasına bağlı sözde rastgele desenler desteklenir. Özel HEX için geçitte ve tüm kartlarda bu sürümdeki komut yazılımı gerekir. CAN kimlikleri protokole ayrılmıştır.
 - TX sayacı kuyruğa kabul edilen paketleri, RX sayacı hedefte doğrulanmış sıralı paketleri gösterir. CAN ACK bilgisi alıcı teyidi yerine kullanılmaz. Kayıp, duruş onaylarından sonra TX − RX olarak hesaplanır. Tekrar ve bozuk paketler ayrıca raporlanır. Otomatik CAN tekrarları hat üzerindeki bazı hataları gizleyebilir. TEC ve REC gözlenen tepe değerleridir.
 - Yük hızı, kuyruğa alınan veri bitlerinin kaynak çalışma süresine oranıdır. Grafik uçların kendi süre ve sayaç örneklerinden hesaplanır. Bu değerler fiziksel bit hızı veya hat doluluk oranı değildir. Kaynak mikrosaniye sayacı yaklaşık 71,6 dakika sonra doyar ve yük hızı gösterimi durur.
 
@@ -76,6 +88,7 @@ TCAN3413 yolu için 8 Mbit/s seçeneği parça ve hat doğrulamasına kadar kapa
 | `Core/Src/bench_board.c` | TIM2, FDCAN, saatler, STB ve kart sürücü bağlantıları |
 | `panel/controller.js` | Hazırlık ve duruş onayları, zaman aşımı, sonuç toplama |
 | `panel/app.js` | Türkçe panel, Web Serial bağlantısı ve CSV |
+| `panel/instrument.js` | HEX, bit grafiği, mesaj tamponu, filtreler ve çerçeve ayrıntıları |
 | `tools/sim.c` | Aynı C kodunu 40 ayrı düğüm durumuyla çalıştıran sanal ağ |
 | [Hat protokolü](docs/wire.md) | Kimlikler, komutlar, bayt yerleşimi ve hata kodları |
 
@@ -83,8 +96,11 @@ Proje kökünde C11, Node.js 20+ ve Python 3.10+ ile şu kontroller çalıştır
 
 ```sh
 tools/check.sh
-python3 tools/bundle.py
+node tests/test_matrix.js
+python3 tools/bundle.py dist/CAN-FD-Lab-v2.html
 python3 tests/test_panel.py
 ```
 
-Tarayıcı testi Python Playwright ve Chromium kullanır. `tools/bundle.py` tek dosyalık paneli `dist/CAN-FD-Lab.html` içine yazar. Hazır paneli kullanmak için geliştirici araçları gerekmez. C düğümü, geçit veya simülasyon değiştiğinde önce Zig 0.13.0 ile `tools/build_wasm.sh` çalıştır. Ardından testleri tekrarla ve tek dosyayı yeniden üret. Yazı tipi [Inter](panel/fonts/OFL.txt) SIL OFL 1.1 lisansıyla pakete dahildir.
+`tests/test_matrix.js` aynı sanal ağ üzerinde 40 × 39 yönlü çifti her açık FDCAN hızında üçer özel veri paketiyle dener. Toplam 7.800 oturumda hedefin sayaçlarını ve sanal hatta gözlenen baytları karşılaştırır. [Kart yazılımı testinde](docs/board.md#isteğe-bağlı-kart-kodu-testi) ARM GCC ile derlenen kod, taklit edilen çevrebirim kayıtlarıyla çalıştırılır. Bu kontroller 80 metrelik kablo ve 40 fiziksel kart için hız veya güvenilirlik garantisi vermez.
+
+Tarayıcı testi Python Playwright ve Chromium kullanır. `tools/bundle.py` tek dosyalık paneli `dist/CAN-FD-Lab-v2.html` içine yazar. Hazır paneli kullanmak için geliştirici araçları gerekmez. C düğümü, geçit veya simülasyon değiştiğinde önce Zig 0.13.0 ile `tools/build_wasm.sh` çalıştır. Ardından testleri tekrarla ve tek dosyayı yeniden üret. Yazı tipi [Inter](panel/fonts/OFL.txt) SIL OFL 1.1 lisansıyla pakete dahildir.

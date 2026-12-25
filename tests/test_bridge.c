@@ -5,6 +5,7 @@
 
 static char reply[105];
 static int can_accept, attempts;
+static BenchFrame last;
 
 static void write_line(void *ctx, const char *line, uint16_t length)
 {
@@ -20,7 +21,8 @@ static bool rate(void *ctx, uint8_t mbps)
 static int send(void *ctx, const BenchFrame *f)
 {
     (void)ctx;
-    assert(f->id == BENCH_CMD_ID);
+    last = *f;
+    assert(f->id == BENCH_CMD_ID || (f->id & BENCH_DATA_FLAG));
     ++attempts;
     return can_accept;
 }
@@ -45,5 +47,20 @@ int main(void)
     can_accept=0;
     feed(&b, "C040000000000000100000000000000000000000093E5\n");
     assert(b.node.state==B_STOPPED && attempts==1 && b.busy==1);
-    puts("PASS bridge: framing, resynchronization and local stop on failed CAN transmission");
+    can_accept = 1;
+    feed(&b, "C08000400000000017856341200FE115500000000D889\n"); /* unknown */
+    feed(&b, "C07000400000000017856341200FE1155000000000CAF\n"); /* bad CRC */
+    assert(b.bad_lines==4 && attempts==1);
+    feed(&b, "C0700040000000001785634");
+    feed(&b, "1200FE1155000000000CAE\n");
+    assert(attempts==2 && last.id==BENCH_CMD_ID && last.len==20 && !last.brs);
+    assert(last.data[0]==B_PAYLOAD && last.data[2]==4);
+    feed(&b, "C02020128040401017856341203000000F4010000D778\n");
+    assert(b.node.state==B_READY && b.node.pattern==4);
+    feed(&b, "C03020128040401017856341203000000F4010000F1D2\n");
+    bridge_tick(&b, 1123);
+    const uint8_t payload[4] = {0, 0xfe, 0x11, 0x55};
+    assert(attempts==5 && last.id==0x17800000 && last.brs && last.len==4);
+    assert(!memcmp(last.data, payload, sizeof payload));
+    puts("PASS bridge: framing, resynchronization, local stop and custom payload");
 }

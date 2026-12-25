@@ -7,7 +7,7 @@ const ROUTES = [
   'SPI3 · MCP2518FD · TCAN1472',
   'SPI1 · MCP2518FD · TCAN3413',
 ];
-const PATTERNS = ['Artan sayaç', 'Sabit 0x55', 'Sabit 0xAA', 'Sözde rastgele'];
+const PATTERNS = ['Artan sayaç', 'Sabit 0x55', 'Sabit 0xAA', 'Sözde rastgele', 'Özel HEX'];
 const LENGTHS = [1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64];
 const STATES = ['Boşta', 'Hazır', 'Çalışıyor', 'Gönderim bitti', 'Durdu', 'Hata'];
 const ERRORS = [
@@ -19,7 +19,7 @@ const ERRORS = [
   'Bus-off',
   'Donanım hatası',
 ];
-const OP = { SCAN: 1, PREPARE: 2, START: 3, STOP: 4, KEEP: 5, RESET: 6 };
+const OP = { SCAN: 1, PREPARE: 2, START: 3, STOP: 4, KEEP: 5, RESET: 6, PAYLOAD: 7 };
 const pad = (n) => String(n).padStart(2, '0');
 const addr = (i) => 'N' + pad(i);
 const hex = (n) => n.toString(16).padStart(2, '0').toUpperCase();
@@ -31,11 +31,19 @@ function crc(s) {
   }
   return c.toString(16).padStart(4, '0').toUpperCase();
 }
-function request(op, c = {}) {
+function request(op, c = {}, chunk = 0) {
   const data = new Uint8Array(20),
     view = new DataView(data.buffer);
-  data.set([op, c.rate, c.src, c.dst, c.len, c.pattern, c.route, 1]);
-  [c.run, c.count, c.interval].forEach((v, i) => view.setUint32(8 + 4 * i, v, true));
+  if (op === OP.PAYLOAD) {
+    if (!Number.isInteger(chunk) || chunk < 0 || chunk * 8 >= c.len)
+      throw new RangeError('Geçersiz HEX parça numarası.');
+    data.set([op, chunk, c.len, 0, 0, 0, 0, 1]);
+    view.setUint32(8, c.run, true);
+    data.set(c.payload.slice(chunk * 8, chunk * 8 + 8), 12);
+  } else {
+    data.set([op, c.rate, c.src, c.dst, c.len, c.pattern, c.route, 1]);
+    [c.run, c.count, c.interval].forEach((v, i) => view.setUint32(8 + 4 * i, v, true));
+  }
   const msg = 'C' + Array.from(data, hex).join('');
   return msg + crc(msg) + '\n';
 }
@@ -90,8 +98,15 @@ function validate(c, size) {
     return 'Paket sayısı 1 ile 1.000.000 arasında olmalı.';
   if (!Number.isInteger(c.interval) || c.interval < 500 || c.interval > 1000000)
     return 'Aralık 500 ile 1.000.000 µs arasında olmalı.';
-  if (!LENGTHS.includes(c.len) || ![0, 1, 2, 3].includes(c.pattern))
+  if (!LENGTHS.includes(c.len) || ![0, 1, 2, 3, 4].includes(c.pattern))
     return 'Yük boyu veya deseni geçersiz.';
+  if (c.pattern === 4) {
+    if (!Array.isArray(c.payload) || c.payload.length !== c.len)
+      return 'Özel HEX alanına tam olarak ' + c.len + ' bayt girin.';
+    for (const byte of c.payload)
+      if (!Number.isInteger(byte) || byte < 0 || byte > 255)
+        return 'HEX alanında yalnızca 00–FF arası baytlar kullanılabilir.';
+  }
   return '';
 }
 
@@ -107,6 +122,7 @@ class Coordinator {
     this.phase = 'idle';
     this.bad = 0;
     this.seen = new Map();
+    this.addresses = new Map();
     this.conflict = '';
     this.recent = [];
     this.clear();
@@ -133,17 +149,37 @@ class Coordinator {
       return;
     }
     const old = this.nodes.get(n.id);
-    if ((old && old.uid !== n.uid) || (this.seen.has(n.uid) && this.seen.get(n.uid) !== n.id))
+    if (
+      (this.addresses.has(n.id) && this.addresses.get(n.id) !== n.uid) ||
+      (this.seen.has(n.uid) && this.seen.get(n.uid) !== n.id)
+    ) {
       this.conflict = 'Kimlik çakışması. Adresleri düzeltip yeniden bağlanın.';
+      return;
+    }
+    this.addresses.set(n.id, n.uid);
     this.seen.set(n.uid, n.id);
+    // Delayed previous-run reports are not evidence of current liveness.
+    // A failed PREPARE can legitimately report FAULT under the old run ID.
+    if (
+      this.busy &&
+      n.run !== this.cfg.run &&
+      this.recent.includes(n.run) &&
+      !n.error &&
+      !n.off &&
+      n.state !== 5
+    )
+      return;
     n.seen = this.now;
     this.nodes.set(n.id, n);
     if (!this.busy || !this.cfg) return;
+    // A single UART read can contain several reports per address. Latch the
+    // first violation before another report overwrites the current snapshot.
+    if (!this.reportIssue) this.reportIssue = this.reportError(n, old);
+    if (n.run !== this.cfg.run) return;
     const s = this.sample;
     s.tec = Math.max(n.tec, s.tec);
     s.rec = Math.max(n.rec, s.rec);
     s.off |= n.off;
-    if (n.run !== this.cfg.run) return;
     if (n.id === this.cfg.src) {
       s.tx = n.tx;
       s.txUS = n.us;
@@ -166,8 +202,33 @@ class Coordinator {
       }
     }
   }
+  reportError(n, old) {
+    const c = this.cfg,
+      id = addr(n.id);
+    if (n.error || n.off || n.state === 5) return id + ' · ' + (ERRORS[n.error] || 'Hat hatası') + '.';
+    if (n.run !== c.run) return old?.run === c.run ? id + ' oturumu değişti.' : '';
+    if (n.route !== c.route || n.rate !== c.rate) return id + ' hız veya donanım profili değişti.';
+    if (
+      n.state === 0 ||
+      (n.state === 4 && this.phase !== 'stopping') ||
+      (old?.run === c.run && n.state < old.state)
+    )
+      return id + ' beklenmeyen durum bildirdi.';
+    if (
+      n.tx > c.count ||
+      n.rx > c.count ||
+      (n.id !== c.src && n.tx) ||
+      (n.id !== c.dst && (n.rx || n.duplicate || n.corrupt)) ||
+      (n.state === 3 && (n.id !== c.src || n.tx !== c.count)) ||
+      (n.state === 1 && (n.tx || n.rx || n.duplicate || n.corrupt || n.us)) ||
+      (old?.run === c.run && ['tx', 'rx', 'corrupt', 'duplicate', 'us'].some((k) => n[k] < old[k]))
+    )
+      return id + ' tutarsız sayaç bildirdi.';
+    return '';
+  }
   check(c, starting = false) {
     if (this.conflict) return this.conflict;
+    if (this.busy && this.reportIssue) return this.reportIssue;
     for (const [id] of this.nodes)
       if (id > this.size && this.visible(id))
         return 'Beklenmeyen düğüm ' + addr(id) + '. Ağ boyutunu kontrol edin.';
@@ -190,12 +251,14 @@ class Coordinator {
       run = crypto.getRandomValues(new Uint32Array(1))[0];
     } while (
       !run ||
-      this.recent.includes(run & 255) ||
+      this.recent.some((last) => (last & 255) === (run & 255)) ||
       this.ids.some((i) => (this.nodes.get(i).run & 255) === (run & 255))
     );
-    this.recent = [run & 255, ...this.recent.slice(0, 7)];
+    this.recent = [run, ...this.recent.slice(0, 7)];
     this.clear();
     this.cfg = { ...c, run };
+    if (c.pattern === 4) this.cfg.payload = c.payload.slice();
+    this.reportIssue = '';
     this.startedAt = new Date().toISOString();
     this.phase = 'prepare';
     this.deadline = this.now + 2600;
@@ -204,6 +267,7 @@ class Coordinator {
     this.aborted = false;
     this.lastProgress = this.now;
     this.log('Hat hazırlanıyor · ' + c.rate + ' Mbit/s · ' + addr(c.src) + ' → ' + addr(c.dst));
+    if (c.pattern === 4) for (let i = 0; i * 8 < c.len; ++i) this.send(request(OP.PAYLOAD, this.cfg, i));
     this.send(request(OP.PREPARE, this.cfg));
   }
   stop(reason = '', manual = false) {
@@ -272,8 +336,8 @@ class Coordinator {
     const issue = this.check(c);
     if (this.phase === 'stopping') {
       if (issue && !this.issue) this.issue = issue;
-      if (group.every((n) => same(n) && n.state === 4)) return this.finish(true);
       if (now >= this.deadline) return this.finish(false);
+      if (group.every((n) => same(n) && n.state === 4)) return this.finish(true);
       if (now >= this.deadline - 1100 && !this.resent) {
         this.resent = true;
         this.send(request(OP.STOP, c));
@@ -281,6 +345,7 @@ class Coordinator {
       return;
     }
     if (issue) return this.stop(issue);
+    if (this.phase === 'prepare' && now >= this.deadline) return this.stop('Hız değişimi onaylanmadı.');
     if (now >= this.keep) {
       this.keep = now + 550;
       this.send(request(OP.KEEP, c));
@@ -293,7 +358,7 @@ class Coordinator {
         this.phase = 'running';
         this.log(this.size + ' düğüm hazır. Gönderim başlatıldı.', 'ok');
         this.send(request(OP.START, c));
-      } else if (now >= this.deadline) this.stop('Hız değişimi onaylanmadı.');
+      }
       return;
     }
     if (group.some((n) => !same(n) || ![1, 2, 3].includes(n.state)))
@@ -309,9 +374,9 @@ class Coordinator {
       this.phase = 'drain';
       this.end = now;
     }
-    if (this.phase === 'drain' && now - this.end >= 600) {
-      if (group.some((n) => n.state === 1)) return this.stop('Başlatma onayı eksik.');
+    // On short runs DONE can precede a peer's first RUNNING status.
+    // Keep the full 1400 ms start window if a serial report was dropped.
+    if (this.phase === 'drain' && now - this.end >= 600 && !group.some((n) => n.state === 1))
       this.stop();
-    }
   }
 }

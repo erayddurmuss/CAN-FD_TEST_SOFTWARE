@@ -58,7 +58,7 @@ def exercise(page):
     element('count').fill('100000')
     element('start').click()
     expect(element('phase')).to_have_text('Çalışıyor')
-    element('start').click()
+    element('stop').click()
     expect(element('phase')).to_have_text('Durduruldu')
     page.reload()
     element('past').click()
@@ -90,6 +90,18 @@ def exercise(page):
     }""")
     element('port').click()
     expect(element('footerMode')).to_contain_text('115200')
+    expect(element('traceMode')).to_contain_text('Geçit mesajları')
+    expect(page.locator('.trace th').nth(1)).to_have_text('Protokol ID')
+    element('count').fill('12')
+    element('start').click()
+    expect(element('phase')).to_have_text('Tamamlandı')
+    expect(element('rx')).to_have_text('12')
+    element('filter').select_option('control')
+    expect(page.locator('#traceRows tr').filter(has_text='Özel HEX')).to_have_count(8)
+    expect(page.locator('#filter option[value="data"]')).to_be_disabled()
+    expect(page.locator('#filter option[value="dropped"]')).to_be_disabled()
+    element('filter').select_option('all')
+    expect(page.locator('#traceRows tr.data')).to_have_count(0)
     element('count').fill('5000')
     element('start').click()
     expect(element('phase')).to_have_text('Çalışıyor')
@@ -99,6 +111,81 @@ def exercise(page):
     expect(element('start')).to_be_disabled()
     assert not log, log
     print('PASS bundled panel: selection, reports, recovery, stop, loss, viewports, simulated serial disconnect')
+
+
+def check_instruments(page):
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    element = lambda name: page.locator('#' + name)
+    expect(element('start')).to_be_enabled()
+    element('shuffle').click()
+    src, dst = (element(i).input_value() for i in ['src', 'dst'])
+    assert (src, dst) != ('1', '40') and src != dst
+    element('nextBytes').click()
+    expect(element('pageBytes')).to_have_text('9–16 / 64 B')
+    element('len').select_option('8')
+    element('randomBytes').click()
+    expect(element('hexCount')).to_have_text('8 / 8 B')
+    element('payload').fill('A5 0Q')
+    expect(element('start')).to_be_disabled()
+    element('payload').fill('DE AD')
+    expect(element('start')).to_be_disabled()
+    expected = 'DE AD BE EF 01 23 45 67'
+    element('payload').fill('0xde, adbeef 01234567')
+    element('count').fill('68')
+    expect(element('payload')).to_have_value(expected)
+    element('start').click()
+    expect(element('packets')).to_have_attribute('aria-pressed', 'true')
+    expect(element('phase')).to_have_text('Tamamlandı')
+    expect(element('rx')).to_have_text('68')
+    expect(element('traceMode')).to_contain_text('Test sonu')
+    expect(element('traceCount')).to_have_text('1–50 / 68')
+    element('next').click()
+    expect(page.locator('#traceRows tr')).to_have_count(18)
+    element('previous').click()
+    element('query').fill('N' + src.zfill(2))
+    first = page.locator('#traceRows tr').first
+    expect(first.locator('td').nth(8)).to_have_text(expected)
+    first.click()
+    expect(element('modalBody').locator('pre')).to_have_text(expected)
+    element('close').click()
+    with page.expect_download() as pending:
+        element('downloadTrace').click()
+    with open(pending.value.path(), encoding='utf-8-sig') as fd:
+        rows = list(csv.DictReader(fd, delimiter=';'))
+    assert len(rows) == 68
+    for seq, row in enumerate(rows):
+        assert int(row['CAN ID [hex]'], 16) & 0xFFFFF == seq
+        assert row['Kaynak'] == 'N' + src.zfill(2) and row['Hedef'] == 'N' + dst.zfill(2)
+        assert row['Veri [hex]'] == expected and row['DLC'] == '8' and row['BRS'] == 'Açık'
+    with page.expect_download() as pending:
+        element('export').click()
+    with open(pending.value.path(), encoding='utf-8-sig') as fd:
+        assert next(csv.DictReader(fd, delimiter=';'))['Özel veri HEX'] == expected
+    # A second test must not inherit payload rows from the first one.
+    element('count').fill('1')
+    element('start').click()
+    expect(element('phase')).to_have_text('Tamamlandı')
+    expect(element('traceCount')).to_have_text('1–1 / 1')
+    element('freeze').click()
+    expect(element('traceMode')).to_contain_text('Canlı')
+    element('freeze').click()
+    expect(element('traceMode')).to_contain_text('Donduruldu')
+    element('node1').click()
+    element('toggleNode').click()
+    element('scan').click()
+    expect(element('scan')).to_be_enabled()
+    expect(element('online')).to_have_text('0 / 40 aktif')
+    expect(page.locator('#log li').first).to_contain_text('0 / 40 düğüm aktif')
+    element('node1').click()
+    element('toggleNode').click()
+    expect(element('online')).to_have_text('40 / 40 aktif')
+    page.evaluate('sim.errors(8,255,0,true)')
+    expect(element('online')).to_have_text('39 / 40 aktif')
+    expect(element('start')).to_be_disabled()
+    expect(element('alert')).to_contain_text('N08 · Bus-off')
+    assert not errors, errors
+    print('PASS random pair, manual HEX, trace bytes, exports, rescan and Bus-Off indicators')
 
 
 if __name__ == '__main__':
@@ -113,6 +200,10 @@ if __name__ == '__main__':
             page.set_default_timeout(6000)
             page.goto(f'http://127.0.0.1:{server.server_port}/panel.html')
             exercise(page)
+            another = browser.new_page(viewport={'width':1440,'height':920})
+            another.set_default_timeout(6000)
+            another.goto(page.url)
+            check_instruments(another)
         finally:
             browser.close()
             server.shutdown()

@@ -99,6 +99,8 @@ void bench_health(BenchNode *n, uint8_t tec, uint8_t rec, bool bus_off)
 /* Expire on RX as well as on tick. A late KEEP must not revive a run. */
 static void advance(BenchNode *n, uint32_t now)
 {
+    if (n->stage_run && now - n->stage_start >= BENCH_LEASE_US)
+        n->stage_run = 0;
     if (n->state == B_RUNNING) {
         uint32_t delta = now - n->last_update;
         n->last_update = now;
@@ -113,6 +115,54 @@ static void clear_counts(BenchNode *n)
 {
     n->tx = n->rx = n->duplicate = n->corrupt = 0;
     n->next_seq = n->elapsed_us = 0;
+}
+
+static bool recent_run(const BenchNode *n, uint32_t run)
+{
+    for (unsigned i = 0; i < 4; i++)
+        if (run && run == n->recent_runs[i]) return true;
+    return false;
+}
+
+static unsigned chunks(uint8_t length)
+{
+    return (length + 7u) / 8u;
+}
+
+static void stage_payload(BenchNode *n, const uint8_t *p, uint32_t now)
+{
+    uint32_t run = load32(p + 8);
+    unsigned index = p[1];
+    uint8_t length = p[2];
+    if (n->state == B_READY || n->state == B_RUNNING || n->state == B_FAULT ||
+        recent_run(n, run)) return;
+    /* A different upload cannot overwrite a partly assembled one. */
+    if (n->stage_run && run != n->stage_run) return;
+    if (!run || !length_ok(length) || index >= chunks(length) ||
+        p[3] || p[4] || p[5] || p[6] || (n->stage_run && n->stage_len != length)) {
+        fault(n, B_CONFIG);
+        return;
+    }
+    unsigned offset = index * 8u;
+    for (unsigned i = 0; i < 8; i++) {
+        if (offset + i >= length && p[12 + i] != 0) {
+            fault(n, B_CONFIG);
+            return;
+        }
+    }
+    if (!n->stage_run) {
+        n->stage_run = run;
+        n->stage_start = now;
+        n->stage_len = length;
+        n->stage_mask = 0;
+    }
+    uint8_t bit = (uint8_t)(1u << index);
+    if (n->stage_mask & bit) {
+        if (memcmp(n->custom + offset, p + 12, 8)) fault(n, B_CONFIG);
+        return;
+    }
+    memcpy(n->custom + offset, p + 12, 8);
+    n->stage_mask |= bit;
 }
 
 static void prepare(BenchNode *n, const uint8_t *p, uint32_t now)
@@ -130,13 +180,16 @@ static void prepare(BenchNode *n, const uint8_t *p, uint32_t now)
         return;
     }
     /* No preemption of a ready test, and no rearming recently stopped tests. */
-    if (n->state == B_READY) return;
-    for (unsigned i = 0; i < 4; i++)
-        if (run && run == n->recent_runs[i]) return;
+    if (n->state == B_READY || recent_run(n, run)) return;
     if (!run || !address_ok(p[2]) || !address_ok(p[3]) || p[2] == p[3] ||
-        !length_ok(p[4]) || p[5] > 3 || p[6] != n->route ||
+        !length_ok(p[4]) || p[5] > 4 || p[6] != n->route ||
         count == 0 || count > BENCH_MAX_COUNT ||
         interval < 500 || interval > 1000000) {
+        fault(n, B_CONFIG);
+        return;
+    }
+    if (p[5] == 4 && (n->stage_run != run || n->stage_len != p[4] ||
+                      n->stage_mask != (1u << chunks(p[4])) - 1u)) {
         fault(n, B_CONFIG);
         return;
     }
@@ -147,6 +200,7 @@ static void prepare(BenchNode *n, const uint8_t *p, uint32_t now)
         return;
     }
     clear_counts(n);
+    n->stage_run = 0;
     n->run = run;
     n->recent_runs[n->next_slot] = run;
     n->next_slot = (n->next_slot + 1u) % 4u;
@@ -167,6 +221,9 @@ static void command(BenchNode *n, const uint8_t *p, uint32_t now)
     switch (p[0]) {
     case B_SCAN:
         break;
+    case B_PAYLOAD:
+        stage_payload(n, p, now);
+        return; /* No per-chunk ACK. All nodes confirm completeness at READY. */
     case B_PREPARE:
         prepare(n, p, now);
         break;
@@ -179,6 +236,7 @@ static void command(BenchNode *n, const uint8_t *p, uint32_t now)
         }
         break;
     case B_STOP:
+        if (!run || run == n->stage_run) n->stage_run = 0;
         if (run && run != n->run) return;
         if (n->state != B_FAULT && n->state != B_IDLE) n->state = B_STOPPED;
         break;
@@ -191,6 +249,8 @@ static void command(BenchNode *n, const uint8_t *p, uint32_t now)
             n->state = B_IDLE;
             n->error = B_OK;
             n->run = 0;
+            n->stage_run = 0;
+            memset(n->custom, 0, sizeof n->custom);
             clear_counts(n);
         }
         break;
@@ -202,6 +262,10 @@ static void command(BenchNode *n, const uint8_t *p, uint32_t now)
 
 static void payload(const BenchNode *n, uint32_t seq, uint8_t *dst)
 {
+    if (n->pattern == 4) {
+        memcpy(dst, n->custom, n->len);
+        return;
+    }
     uint32_t x = n->run ^ ((seq + 1u) * 0x9e3779b9u);
     if (!x) x = 1;
     for (unsigned i = 0; i < n->len; i++) {
