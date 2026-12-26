@@ -70,7 +70,7 @@ def exercise(page):
     # Give Web Serial real byte streams, fragment the replies from another
     # isolated C network, and close the stream during a run.
     page.evaluate("""() => {
-      let clock, rx, peer;
+      let clock, rx, peer; window.writes=[];
       const enc=new TextEncoder(), dec=new TextDecoder();
       const port={
         open:async options=>{
@@ -79,8 +79,12 @@ def exercise(page):
           peer=new BenchSim(line=>{
             const bytes=enc.encode(line);
             rx.enqueue(bytes.slice(0,40)); rx.enqueue(bytes.slice(40));
-          });
-          port.writable=new WritableStream({write(bytes){peer.send(dec.decode(bytes));}});
+          },2);
+          port.writable=new WritableStream({write(bytes){
+            const line=dec.decode(bytes);
+            window.writes.push(line);
+            peer.send(line);
+          }});
           clock=setInterval(()=>peer.step(20),20);
           window.pullCable=()=>{clearInterval(clock);rx.close()};
         },
@@ -92,6 +96,26 @@ def exercise(page):
     expect(element('footerMode')).to_contain_text('115200')
     expect(element('traceMode')).to_contain_text('Geçit mesajları')
     expect(page.locator('.trace th').nth(1)).to_have_text('Protokol ID')
+    expect(element('route')).to_have_value('2')
+    expect(element('route')).to_be_disabled()
+    expect(element('fast')).to_be_disabled()
+    expect(element('start')).to_be_enabled()
+    assert page.evaluate("writes[0][0]==='Q' && writes[1].startsWith('C01')")
+    element('addressBook').click()
+    expect(page.locator('#deviceRows tr')).to_have_count(40)
+    expect(element('dev1')).to_contain_text('Geçit')
+    expect(element('dev40')).to_contain_text('0x128')
+    with page.expect_download() as pending:
+        element('getInventory').click()
+    with open(pending.value.path(), encoding='utf-8-sig') as fd:
+        inventory = list(csv.DictReader(fd))
+    assert len(inventory) == len({r['uid'] for r in inventory}) == 40
+    assert sum(int(r['gateway']) for r in inventory) == 1
+    assert all(r['route'] == '2' for r in inventory)
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run([sys.executable, ROOT/'tools/inventory.py', pending.value.path(),
+                        '-o', Path(tmp)/'bench_inventory.inc'], check=True)
+    element('close').click()
     element('count').fill('12')
     element('start').click()
     expect(element('phase')).to_have_text('Tamamlandı')
@@ -113,11 +137,50 @@ def exercise(page):
     print('PASS bundled panel: selection, reports, recovery, stop, loss, viewports, simulated serial disconnect')
 
 
+def check_unverified_port(page):
+    # The device emits valid statuses but never echoes the current nonce.
+    # A one-way serial path must not result in any CAN command.
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    page.evaluate("""() => {
+      const sent=window.sent=[],enc=new TextEncoder(),dec=new TextDecoder();
+      let timer,rx;
+      const port={
+        open:async()=>{
+          port.readable=new ReadableStream({start(c){rx=c}});
+          const other=new BenchSim(line=>rx.enqueue(enc.encode(line)));
+          port.writable=new WritableStream({write(b){
+            const q=dec.decode(b);
+            sent.push(q);
+            const wrong=q.slice(1,9)==='00000000'?'00000001':'00000000';
+            other.send(gatewayQuery(wrong));
+          }});
+          timer=setInterval(()=>other.step(50),50);
+        },
+        close:async()=>clearInterval(timer)
+      };
+      Object.defineProperty(navigator,'serial',{value:{requestPort:async()=>port}});
+    }""")
+    page.locator('#port').click()
+    expect(page.locator('#lab')).to_contain_text('Sorgulanıyor')
+    expect(page.locator('#start')).to_be_disabled()
+    expect(page.locator('#online')).to_have_text('0 / 40 aktif')
+    expect(page.locator('#footerMode')).to_contain_text('Seri port kapalı',timeout=6000)
+    expect(page.locator('#start')).to_be_disabled()
+    sent=page.evaluate('window.sent')
+    assert len(sent) in (1,2) and all(q.startswith('Q') for q in sent), sent
+    assert not errors,errors
+    print('PASS wrong UART4 nonce with valid status stream: controls locked, no CAN commands')
+
+
 def check_instruments(page):
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     element = lambda name: page.locator('#' + name)
     expect(element('start')).to_be_enabled()
+    element('addressBook').click()
+    expect(element('getInventory')).to_be_disabled()
+    element('close').click()
     element('shuffle').click()
     src, dst = (element(i).input_value() for i in ['src', 'dst'])
     assert (src, dst) != ('1', '40') and src != dst
@@ -204,6 +267,9 @@ if __name__ == '__main__':
             another.set_default_timeout(6000)
             another.goto(page.url)
             check_instruments(another)
+            invalid = browser.new_page()
+            invalid.goto(page.url)
+            check_unverified_port(invalid)
         finally:
             browser.close()
             server.shutdown()

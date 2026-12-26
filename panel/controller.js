@@ -31,7 +31,28 @@ function crc(s) {
   }
   return c.toString(16).padStart(4, '0').toUpperCase();
 }
-function request(op, c = {}, chunk = 0) {
+// Q/G is local to UART4. An unrelated serial device or an old stream of
+// valid heartbeats cannot enable control without a matching fresh reply.
+function gatewayQuery(nonce) {
+  if (!/^[0-9A-F]{8}$/.test(nonce)) throw Error('Geçersiz sorgu numarası');
+  const msg = 'Q' + nonce;
+  return msg + crc(msg) + '\n';
+}
+function gatewayResponse(line, nonce) {
+  const s = line.replace(/\r?\n$/, '');
+  if (!/^G[0-9A-F]{42}$/.test(s) || s.slice(1, 9) !== nonce || crc(s.slice(0, 39)) !== s.slice(39))
+    return null;
+  const id = parseInt(s.slice(9, 11), 16),
+    route = parseInt(s.slice(11, 13), 16),
+    uid = s.slice(15, 39);
+  if (id < 1 || id > 40 || ![1, 2].includes(route) || s.slice(13, 15) !== '01' || !validUid(uid))
+    return null;
+  return { id, route, uid };
+}
+function validUid(uid) {
+  return !/^(?:0{24}|F{24})$/.test(uid);
+}
+function commandBytes(op, c = {}, chunk = 0) {
   const data = new Uint8Array(20),
     view = new DataView(data.buffer);
   if (op === OP.PAYLOAD) {
@@ -44,7 +65,20 @@ function request(op, c = {}, chunk = 0) {
     data.set([op, c.rate, c.src, c.dst, c.len, c.pattern, c.route, 1]);
     [c.run, c.count, c.interval].forEach((v, i) => view.setUint32(8 + 4 * i, v, true));
   }
-  const msg = 'C' + Array.from(data, hex).join('');
+  return data;
+}
+function configChecksum(c) {
+  const bytes = [...commandBytes(OP.PREPARE, c)];
+  if (c.pattern === 4) bytes.push(...c.payload);
+  let value = 0xffffffff;
+  for (const b of bytes) {
+    value ^= b;
+    for (let k = 0; k < 8; k++) value = (value >>> 1) ^ (value & 1 ? 0xedb88320 : 0);
+  }
+  return ~value >>> 0;
+}
+function request(op, c = {}, chunk = 0) {
+  const msg = 'C' + Array.from(commandBytes(op, c, chunk), hex).join('');
   return msg + crc(msg) + '\n';
 }
 function statusLine(line) {
@@ -81,6 +115,7 @@ function statusLine(line) {
     corrupt: u(24),
     us: u(28),
     uid: s.slice(67, 91),
+    configCRC: u(44),
   };
 }
 
@@ -144,8 +179,14 @@ class Coordinator {
   ingest(line) {
     const n = statusLine(line);
     if (!n) {
+      // A malformed report may be the only indication of a transient fault.
+      if (this.busy && !this.reportIssue) this.reportIssue = 'Geçersiz durum satırı veya CRC hatası.';
       if (++this.bad === 1)
         this.log('Geçersiz seri veri atlandı. CRC ve protokol sürümünü kontrol edin.', 'warn');
+      return;
+    }
+    if (!validUid(n.uid)) {
+      this.conflict = addr(n.id) + ' geçersiz UID bildirdi. Kartı inceleyip yeniden bağlanın.';
       return;
     }
     const old = this.nodes.get(n.id);
@@ -207,6 +248,7 @@ class Coordinator {
       id = addr(n.id);
     if (n.error || n.off || n.state === 5) return id + ' · ' + (ERRORS[n.error] || 'Hat hatası') + '.';
     if (n.run !== c.run) return old?.run === c.run ? id + ' oturumu değişti.' : '';
+    if (n.configCRC !== c.configCRC) return id + ' ayar veya veri CRC değeri uyuşmuyor.';
     if (n.route !== c.route || n.rate !== c.rate) return id + ' hız veya donanım profili değişti.';
     if (
       n.state === 0 ||
@@ -258,6 +300,7 @@ class Coordinator {
     this.clear();
     this.cfg = { ...c, run };
     if (c.pattern === 4) this.cfg.payload = c.payload.slice();
+    this.cfg.configCRC = configChecksum(this.cfg);
     this.reportIssue = '';
     this.startedAt = new Date().toISOString();
     this.phase = 'prepare';

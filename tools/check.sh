@@ -10,4 +10,5 @@ for test in test_node test_bridge; do
 done
 node tests/test_sim.js
 node tests/test_coordinator.js
+node tests/test_uart_network.js
 python3 tests/test_inventory.py

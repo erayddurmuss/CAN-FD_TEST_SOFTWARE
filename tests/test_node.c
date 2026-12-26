@@ -224,6 +224,7 @@ static void test_custom_rejections(void)
 
     /* A conflicting duplicate or inconsistent size faults immediately. */
     for (unsigned i = 0; i < 2; i++) {
+        n = make_node(&bus, 1, 1, 0);
         bench_receive(&n, &c, 0);
         bad = c;
         if (i) bad.data[2] = 16;
@@ -252,8 +253,17 @@ static void test_custom_rejections(void)
             break;
         }
         }
-        bench_receive(&n, &bad, i == 4 ? BENCH_LEASE_US : 1);
-        assert(!bus.rates && n.error == B_CONFIG);
+        uint32_t now = i == 4 ? BENCH_LEASE_US : 1;
+        if (i >= 2) { /* Even replaying the entire abandoned upload is ignored. */
+            bench_receive(&n, &c, now);
+            bench_receive(&n, &tail, now);
+        }
+        bench_receive(&n, &bad, now);
+        op(&n, B_START, now);
+        bench_tick(&n, now + 1000);
+        assert(!bus.rates && !bus.frames);
+        if (i < 2) assert(n.error == B_CONFIG);
+        else assert(n.state == B_IDLE && !n.stage_run);
     }
 
     /* A delayed upload for an old accepted run must not claim the buffer. */
@@ -438,6 +448,213 @@ static void test_lease(void)
     assert(n.state == B_RUNNING && n.elapsed_us == UINT32_MAX);
 }
 
+static void test_config_and_replay(void)
+{
+    const uint8_t zero[] = {0,0,0,0}, golden[] = {0xcb,0x21,0xbd,0x65};
+    FakeBus bus;
+    BenchNode n = make_node(&bus, 1, 1, 0);
+    BenchFrame f;
+    bench_status(&n, &f);
+    assert(!memcmp(f.data + 44, zero, 4));
+    op(&n, B_PREPARE, 0);
+    bench_status(&n, &f);
+    assert(!memcmp(f.data + 44, golden, 4));
+    op(&n, B_START, 1);
+    op(&n, B_STOP, 2);
+    bench_status(&n, &f);
+    assert(!memcmp(f.data + 44, golden, 4));
+    op(&n, B_RESET, 3);
+    bench_status(&n, &f);
+    assert(!memcmp(f.data + 44, zero, 4));
+
+    /* A matching STOP that overtakes PREPARE must retire its nonce. Duplicate
+     * cancellations must not evict the previously accepted run from memory. */
+    for (unsigned i = 1; i < 9; i++) {
+        f = cmd(B_STOP);
+        f.data[8] += i;
+        bench_receive(&n, &f, i + 3);
+        bench_receive(&n, &f, i + 3);
+    }
+    for (unsigned i = 0; i < 9; i++) {
+        if (i > 0 && i < 5) continue; /* only last four cancellations retained */
+        f = cmd(B_PREPARE);
+        f.data[8] += i;
+        bench_receive(&n, &f, 20);
+        f.data[0] = B_START;
+        bench_receive(&n, &f, 20);
+        bench_tick(&n, 20);
+    }
+    assert(n.state == B_IDLE && bus.rates == 1 && !bus.frames);
+
+    /* A 12-byte upload excludes the final four padding bytes from the CRC.
+     * The expected value comes from an independent zlib.crc32 calculation. */
+    for (unsigned i = 0; i < 3; i++) {
+        n = make_node(&bus, 1, 1, 0);
+        f = chunk(12, 0);
+        bench_receive(&n, &f, 0);
+        f = chunk(12, 1);
+        if (i == 1) f.data[15] ^= 1;
+        bench_receive(&n, &f, 1);
+        f = cmd(B_PREPARE);
+        f.data[4] = 12;
+        f.data[5] = (i == 2) ? 0 : 4;
+        bench_receive(&n, &f, 2);
+        if (i == 2) {
+            assert(n.error == B_CONFIG && !bus.rates); /* no pattern downgrade */
+        } else {
+            assert(n.state == B_READY);
+            assert((n.config_crc == 0x95d7d732u) == (i == 0));
+        }
+    }
+}
+
+/* Drop exactly one control message at one board. Model the host's READY
+ * barrier, then exercise local protection when the host cannot reach a peer.
+ * All 40 slots, including source, destination and observers, must be covered. */
+static void test_missing_commands(void)
+{
+    const uint8_t missing[] = {B_PAYLOAD, B_PREPARE, B_START, B_KEEP, B_STOP};
+    FakeBus buses[BENCH_MAX];
+    BenchNode nodes[BENCH_MAX];
+    for (unsigned mode = 0; mode < sizeof missing; mode++) {
+        uint8_t drop = missing[mode];
+        for (unsigned victim = 0; victim < BENCH_MAX; victim++) {
+            uint32_t now = UINT32_MAX - 2000000u;
+            BenchFrame upload = chunk(8, 0);
+            BenchFrame prepare = cmd(B_PREPARE);
+            prepare.data[4] = 8;
+            prepare.data[5] = 4;
+            prepare.data[12] = 6;
+            prepare.data[16] = 0x40; /* one second between data frames */
+            prepare.data[17] = 0x42;
+            prepare.data[18] = 0x0f;
+            unsigned ready = 0;
+            for (unsigned i = 0; i < BENCH_MAX; i++) {
+                BenchNode *n = &nodes[i];
+                *n = make_node(&buses[i], (uint8_t)(i+1), 1, now);
+                if (i != victim || drop != B_PAYLOAD) bench_receive(n, &upload, now);
+                if (i != victim || drop != B_PREPARE) bench_receive(n, &prepare, now);
+                if (n->state == B_READY) ready++;
+            }
+            if (drop == B_PAYLOAD || drop == B_PREPARE) {
+                assert(ready == BENCH_MAX - 1);
+                for (unsigned i = 0; i < BENCH_MAX; i++) {
+                    op(&nodes[i], B_STOP, now);
+                    /* A late copy of the missed message cannot arm a test. */
+                    bench_receive(&nodes[i], &upload, now);
+                    bench_receive(&nodes[i], &prepare, now);
+                    op(&nodes[i], B_START, now);
+                    bench_tick(&nodes[i], now + 1000);
+                    assert(!buses[i].frames && nodes[i].state != B_RUNNING);
+                }
+                continue;
+            }
+            assert(ready == BENCH_MAX);
+            for (unsigned i = 0; i < BENCH_MAX; i++) {
+                assert(nodes[i].config_crc == nodes[0].config_crc);
+                if (i != victim || drop != B_START) op(&nodes[i], B_START, now);
+            }
+            for (unsigned ms = 1; ms <= 2600; ms++) {
+                now += 1000;
+                for (unsigned i = 0; i < BENCH_MAX; i++) {
+                    BenchNode *n = &nodes[i];
+                    if (drop == B_STOP && ms == 5 && i != victim) op(n, B_STOP, now);
+                    if (drop != B_STOP && ms % 500 == 0 && (i != victim || drop != B_KEEP))
+                        op(n, B_KEEP, now);
+                    unsigned before = buses[i].frames;
+                    bench_tick(n, now);
+                    if (buses[i].frames != before) {
+                        assert(i == 0);
+                        for (unsigned j = 1; j < BENCH_MAX; j++)
+                            bench_receive(&nodes[j], &buses[i].last, now);
+                    }
+                }
+            }
+            if (drop == B_START) {
+                assert(nodes[victim].state == B_READY);
+                assert(nodes[0].tx == (victim == 0 ? 0u : 3u));
+                assert(nodes[39].rx == (victim == 0 || victim == 39 ? 0u : 3u));
+            } else {
+                BenchNode *n = &nodes[victim];
+                assert(n->state == B_FAULT && n->error == B_TIMEOUT);
+                uint32_t tx = n->tx;
+                op(n, B_KEEP, now);
+                op(n, B_START, now);
+                bench_tick(n, now + 1000000);
+                assert(n->state == B_FAULT && n->tx == tx);
+            }
+        }
+    }
+}
+
+static void test_million_frames(void)
+{
+    FakeBus a,b;
+    uint32_t now = UINT32_MAX - 15500u;
+    BenchNode src = make_node(&a, 1, 1, now), dst = make_node(&b, 40, 1, now);
+    BenchFrame f = cmd(B_PREPARE);
+    f.data[12] = 0x40; /* 1,000,000 packets */
+    f.data[13] = 0x42;
+    f.data[14] = 0x0f;
+    f.data[16] = 0x19; /* 10,009 us interval */
+    f.data[17] = 0x27;
+    bench_receive(&src, &f, now);
+    bench_receive(&dst, &f, now);
+    op(&src, B_START, now);
+    op(&dst, B_START, now);
+
+    /* Deterministic loss, duplicates, malformed and foreign frames. Compare
+     * against independent counters through multiple microsecond wraps. */
+    uint32_t seed = 12345, lost = 0, corrupt = 0, dup = 0;
+    for (uint32_t seq = 0; seq < BENCH_MAX_COUNT; seq++) {
+        now += seq ? 10009u : 1000u;
+        if (seq % 50 == 0) {
+            op(&src, B_KEEP, now);
+            op(&dst, B_KEEP, now);
+        }
+        bench_tick(&src, now);
+        assert(src.tx == seq + 1 && a.last.id == (0x17800000u | seq));
+        assert(a.last.data[63] == (uint8_t)(seq + 63));
+        seed = seed * 1664525u + 1013904223u;
+        unsigned action = seed >> 28;
+        f = a.last;
+        if (action == 0) {
+            lost++;
+        } else if (action == 1 || action == 2) {
+            if (action == 1) f.data[seed & 63u] ^= 1;
+            else f.len = 48;
+            bench_receive(&dst, &f, now);
+            corrupt++;
+        } else {
+            if (action == 3) {
+                bench_receive(&dst, &f, now);
+                dup++;
+            }
+            if (action == 4) {
+                f.id ^= 1u << 20;
+                bench_receive(&dst, &f, now);
+            }
+            bench_receive(&dst, &a.last, now);
+        }
+        bench_tick(&dst, now);
+        assert(dst.rx == src.tx - lost - corrupt && dst.corrupt == corrupt && dst.duplicate == dup);
+    }
+    assert(src.state == B_DONE && dst.state == B_RUNNING);
+    assert(src.elapsed_us == UINT32_MAX && dst.elapsed_us == UINT32_MAX);
+    assert(lost && dup && corrupt && a.frames == BENCH_MAX_COUNT);
+    dst.duplicate = dst.corrupt = UINT32_MAX;
+    f = a.last;
+    f.id = 0x17800000u;
+    for (unsigned i = 0; i < 64; i++) f.data[i] = (uint8_t)i;
+    bench_receive(&dst, &f, now);
+    f.brs = false;
+    bench_receive(&dst, &f, now);
+    assert(dst.duplicate == UINT32_MAX && dst.corrupt == UINT32_MAX);
+    op(&src, B_STOP, now);
+    op(&dst, B_STOP, now);
+    assert(src.state == B_STOPPED && dst.state == B_STOPPED);
+}
+
 int main(void)
 {
     test_clock();
@@ -447,6 +664,9 @@ int main(void)
     test_rejections();
     test_stop_and_faults();
     test_lease();
-    puts("bench node tests passed (7 suites, 75 payload configurations)");
+    test_config_and_replay();
+    test_missing_commands();
+    test_million_frames();
+    puts("PASS node: 75 payload configurations, CRC-32, replay, 200 message-loss cases, 1,000,000 frames");
     return 0;
 }

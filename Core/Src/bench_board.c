@@ -1,6 +1,7 @@
 /* STM32H753VIT6 board port. The generated peripherals are stopped until
  * commissioning. Only the selected physical route can be active. */
 #include "bench_board.h"
+#include "bench_config.h"
 #include "bench_bridge.h"
 #include "main.h"
 
@@ -28,7 +29,12 @@ static const struct {
 };
 #endif
 
-volatile BenchBoardConfig bench_board_config = {0, 1, 0};
+#if BENCH_USE_INVENTORY && BENCH_FIXED_ADDRESS
+#error "Use either a UID inventory or a fixed board address"
+#endif
+volatile BenchBoardConfig bench_board_config = {
+    BENCH_FIXED_ADDRESS, BENCH_FIXED_ROUTE, BENCH_FIXED_ADDRESS == 1
+};
 volatile enum BenchBoardState bench_board_state;
 static BenchBridge bridge;
 static BenchPort port;
@@ -36,13 +42,6 @@ static bool gateway;
 /* At most one native port can be open. Track pending data, including the
  * last queued frame which may still be pending after the node reaches DONE. */
 static uint32_t data_pending, data_since[8];
-
-__weak void bench_board_serial_poll(void) {}
-__weak void bench_board_serial_write(const char *bytes, uint16_t len)
-{
-    (void)bytes;
-    (void)len;
-}
 
 __weak bool bench_board_open_external(uint8_t route, BenchPort *p)
 {
@@ -335,7 +334,8 @@ void bench_board_init(void)
 static void commission(void)
 {
     const BenchBoardConfig cfg = bench_board_config;
-    if (cfg.address > BENCH_MAX || cfg.route < 1 || cfg.route > 4 || cfg.gateway > 1) {
+    if (cfg.address > BENCH_MAX || cfg.route < 1 || cfg.route > 4 || cfg.gateway > 1 ||
+        (cfg.gateway && cfg.route > 2)) {
         bench_board_state = BOARD_BAD_CONFIG;
         return;
     }
@@ -343,7 +343,7 @@ static void commission(void)
         bench_board_state = BOARD_CLOCK_ERROR;
         return;
     }
-    if (!open_port(cfg.route)) {
+    if ((cfg.gateway && !bench_uart_open()) || !open_port(cfg.route)) {
         bench_board_state = BOARD_PORT_ERROR;
         return;
     }
@@ -399,7 +399,10 @@ void bench_board_poll(void)
     }
 
     uint8_t state = bridge.node.state;
-    if (gateway) bench_board_serial_poll();
+    if (gateway && !bench_board_serial_poll()) {
+        fault(false);
+        return;
+    }
     /* Bound the batch even under load to keep the local scheduler moving. */
     for (unsigned i = 0; i < 16; ++i) {
         BenchFrame frame;
@@ -411,6 +414,11 @@ void bench_board_poll(void)
         if (rx == 0) break;
         if (gateway) bridge_receive(&bridge, &frame, TIM2->CNT);
         else bench_receive(&bridge.node, &frame, TIM2->CNT);
+    }
+
+    if (gateway && bench_uart_error) {
+        fault(false);
+        return;
     }
 
     /* Flush old TX on stop/reset before queuing the new status reply. */

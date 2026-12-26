@@ -10,7 +10,8 @@ static BenchFrame last;
 static void write_line(void *ctx, const char *line, uint16_t length)
 {
     (void)ctx;
-    assert(length == 104);
+    assert(length == 104 || length == 44);
+    reply[length] = 0;
     memcpy(reply, line, length);
 }
 static bool rate(void *ctx, uint8_t mbps)
@@ -42,6 +43,12 @@ int main(void)
     assert(b.bad_lines==2 && attempts==0);
     bench_tick(&b.node,0);
     assert(!strncmp(reply,"S01",3) && reply[103]=='\n');
+    feed(&b,"Q12345678FFFF\n");
+    assert(b.bad_lines == 3 && attempts == 0 && reply[0] == 'S');
+    feed(&b,"Q1234");
+    feed(&b,"56786F63\n");
+    assert(!strcmp(reply,"G12345678010101010000000000000000000000DE7A\n"));
+    assert(attempts == 0 && b.node.state == B_IDLE);
     b.node.state=B_RUNNING;
     b.node.run=123;
     can_accept=0;
@@ -50,7 +57,7 @@ int main(void)
     can_accept = 1;
     feed(&b, "C08000400000000017856341200FE115500000000D889\n"); /* unknown */
     feed(&b, "C07000400000000017856341200FE1155000000000CAF\n"); /* bad CRC */
-    assert(b.bad_lines==4 && attempts==1);
+    assert(b.bad_lines==5 && attempts==1);
     feed(&b, "C0700040000000001785634");
     feed(&b, "1200FE1155000000000CAE\n");
     assert(attempts==2 && last.id==BENCH_CMD_ID && last.len==20 && !last.brs);

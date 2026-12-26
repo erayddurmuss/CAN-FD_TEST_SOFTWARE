@@ -9,9 +9,12 @@ require('../panel/firmware.js');
 require('../panel/sim.js');
 
 const js = fs.readFileSync(path.join(__dirname, '../panel/controller.js'), 'utf8');
-const api = vm.runInNewContext(js + '\n({Coordinator, request, OP, crc})', {
-  crypto: require('node:crypto').webcrypto,
-});
+const api = vm.runInNewContext(
+  js + '\n({Coordinator, request, OP, crc, configChecksum, gatewayResponse, gatewayQuery})',
+  {
+    crypto: require('node:crypto').webcrypto,
+  },
+);
 const { Coordinator, request, OP, crc } = api;
 const cfg = {
   src: 1,
@@ -24,6 +27,28 @@ const cfg = {
   pattern: 0,
 };
 
+{
+  const q = 'Q123456786F63\n',
+    g = 'G12345678010101010000000000000000000000DE7A';
+  assert.equal(api.gatewayQuery('12345678'), q);
+  const good = api.gatewayResponse(g, '12345678');
+  assert.equal(good.id, 1);
+  assert.equal(good.route, 1);
+  assert.equal(good.uid, '01' + '00'.repeat(11));
+  assert.equal(api.gatewayResponse(g, '12345679'), null);
+  for (let i = 0; i < g.length; i++)
+    assert.equal(api.gatewayResponse(g.slice(0, i) + 'X' + g.slice(i + 1), '12345678'), null);
+  for (const prefix of ['000101', '290101', '010301', '010102', '010201']) {
+    const bad = g.slice(0, 9) + prefix + (prefix === '010201' ? '00'.repeat(12) : good.uid);
+    assert.equal(api.gatewayResponse(bad + crc(bad), '12345678'), null);
+  }
+  const c = { ...cfg, rate: 5, count: 3, run: 0x12345678, interval: 500 };
+  assert.equal(api.configChecksum(c), 0x65bd21cb);
+  assert.equal(
+    api.configChecksum({ ...c, rate: 2, len: 4, pattern: 4, payload: [0, 254, 17, 85] }),
+    0xc672d95c,
+  );
+}
 function setup(size = 40, route = 1) {
   let now = 0;
   const history = [],
@@ -213,7 +238,35 @@ function patch(line, change) {
   assert.throws(() => mgr.start(cfg), /Kimlik/);
 }
 
+// Deliberately alter a valid upload in transit and recalculate serial CRC.
+// All boards agree with each other, but not with the requested bytes.
+{
+  const { mgr, advance, ops } = setup();
+  const send = mgr.send;
+  mgr.send = (line) => {
+    if (line.startsWith('C0700')) {
+      const body = line.slice(0, 25) + 'FF' + line.slice(27, 41);
+      line = body + crc(body) + '\n';
+    }
+    send(line);
+  };
+  mgr.start({ ...cfg, pattern: 4, payload: Array(64).fill(0) });
+  advance(4000);
+  assert.equal(mgr.phase, 'fault');
+  assert.match(mgr.issue, /CRC/);
+  assert(!ops.includes(OP.START));
+}
+{
+  const { mgr, advance } = setup();
+  mgr.start(cfg);
+  advance(1000);
+  mgr.ingest('S0000');
+  advance(3000);
+  assert.equal(mgr.phase, 'fault');
+  assert.equal(mgr.result.lost, null);
+}
 for (const modify of [
+  (b) => (b[44] ^= 1), // inconsistent config checksum
   (b) => {
     b[0] = 5;
     b[1] = 5;

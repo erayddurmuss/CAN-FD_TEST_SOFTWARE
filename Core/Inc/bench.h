@@ -41,7 +41,10 @@ typedef struct {
     /* Private scheduling state. All times in microseconds modulo 2^32. */
     uint32_t next_status, last_keep, started, next_tx, next_seq;
     uint32_t last_update, recent_runs[4];
-    uint8_t next_slot;
+    uint32_t config_crc;
+    /* Separate cache so unrelated STOP commands cannot evict accepted runs. */
+    uint32_t cancelled_runs[4];
+    uint8_t next_slot, cancel_slot;
     bool status_pending, status_scheduled;
     /* One staged upload. PREPARE seals these bytes until the run ends. */
     uint8_t custom[64], stage_len, stage_mask;

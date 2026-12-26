@@ -17,6 +17,18 @@ static void store32(uint8_t *p, uint32_t value)
     for (unsigned i = 0; i < 4; i++) p[i] = (uint8_t)(value >> (i * 8));
 }
 
+/* CRC-32/ISO-HDLC of the exact accepted PREPARE and optional custom bytes.
+ * Computed once per session; the panel checks each node before START. */
+static uint32_t crc_update(uint32_t crc, const uint8_t *p, unsigned len)
+{
+    for (unsigned i = 0; i < len; ++i) {
+        crc ^= p[i];
+        for (unsigned k = 0; k < 8; ++k)
+            crc = (crc >> 1) ^ ((crc & 1u) ? 0xedb88320u : 0u);
+    }
+    return crc;
+}
+
 /* Short deadlines remain comparable over the 32-bit timer rollover. */
 static bool due(uint32_t now, uint32_t deadline)
 {
@@ -77,7 +89,7 @@ void bench_status(const BenchNode *n, BenchFrame *frame)
     store32(p + 24, n->corrupt);
     store32(p + 28, n->elapsed_us);
     memcpy(p + 32, n->uid, sizeof n->uid);
-    store32(p + 44, 0);
+    store32(p + 44, n->config_crc);
 }
 
 static void fault(BenchNode *n, uint8_t error)
@@ -96,11 +108,34 @@ void bench_health(BenchNode *n, uint8_t tec, uint8_t rec, bool bus_off)
     if (bus_off) fault(n, B_BUS_OFF);
 }
 
+static bool recent_run(const BenchNode *n, uint32_t run)
+{
+    if (!run) return false;
+    for (unsigned i = 0; i < 4; i++)
+        if (run == n->recent_runs[i] || run == n->cancelled_runs[i]) return true;
+    return false;
+}
+
+/* STOP may arrive before a delayed PREPARE. Also retire abandoned uploads,
+ * otherwise replaying all chunks could re-arm a cancelled/expired run. */
+static void cancel(BenchNode *n, uint32_t run)
+{
+    if (!run || recent_run(n, run)) return;
+    n->cancelled_runs[n->cancel_slot] = run;
+    n->cancel_slot = (n->cancel_slot + 1u) % 4u;
+}
+
+static void cancel_upload(BenchNode *n)
+{
+    cancel(n, n->stage_run);
+    n->stage_run = 0;
+}
+
 /* Expire on RX as well as on tick. A late KEEP must not revive a run. */
 static void advance(BenchNode *n, uint32_t now)
 {
     if (n->stage_run && now - n->stage_start >= BENCH_LEASE_US)
-        n->stage_run = 0;
+        cancel_upload(n);
     if (n->state == B_RUNNING) {
         uint32_t delta = now - n->last_update;
         n->last_update = now;
@@ -115,13 +150,6 @@ static void clear_counts(BenchNode *n)
 {
     n->tx = n->rx = n->duplicate = n->corrupt = 0;
     n->next_seq = n->elapsed_us = 0;
-}
-
-static bool recent_run(const BenchNode *n, uint32_t run)
-{
-    for (unsigned i = 0; i < 4; i++)
-        if (run && run == n->recent_runs[i]) return true;
-    return false;
 }
 
 static unsigned chunks(uint8_t length)
@@ -188,8 +216,9 @@ static void prepare(BenchNode *n, const uint8_t *p, uint32_t now)
         fault(n, B_CONFIG);
         return;
     }
-    if (p[5] == 4 && (n->stage_run != run || n->stage_len != p[4] ||
-                      n->stage_mask != (1u << chunks(p[4])) - 1u)) {
+    if ((p[5] != 4 && n->stage_run) ||
+        (p[5] == 4 && (n->stage_run != run || n->stage_len != p[4] ||
+                       n->stage_mask != (1u << chunks(p[4])) - 1u))) {
         fault(n, B_CONFIG);
         return;
     }
@@ -199,6 +228,9 @@ static void prepare(BenchNode *n, const uint8_t *p, uint32_t now)
         fault(n, B_RATE);
         return;
     }
+    uint32_t crc = crc_update(UINT32_MAX, p, BENCH_CMD_LEN);
+    if (p[5] == 4) crc = crc_update(crc, n->custom, p[4]);
+    n->config_crc = crc ^ UINT32_MAX;
     clear_counts(n);
     n->stage_run = 0;
     n->run = run;
@@ -236,7 +268,8 @@ static void command(BenchNode *n, const uint8_t *p, uint32_t now)
         }
         break;
     case B_STOP:
-        if (!run || run == n->stage_run) n->stage_run = 0;
+        if (!run || run == n->stage_run) cancel_upload(n);
+        cancel(n, run);
         if (run && run != n->run) return;
         if (n->state != B_FAULT && n->state != B_IDLE) n->state = B_STOPPED;
         break;
@@ -249,7 +282,8 @@ static void command(BenchNode *n, const uint8_t *p, uint32_t now)
             n->state = B_IDLE;
             n->error = B_OK;
             n->run = 0;
-            n->stage_run = 0;
+            n->config_crc = 0;
+            cancel_upload(n);
             memset(n->custom, 0, sizeof n->custom);
             clear_counts(n);
         }
@@ -300,15 +334,15 @@ void bench_receive(BenchNode *n, const BenchFrame *frame, uint32_t now_us)
 
     uint32_t seq = frame->id & 0xfffffu;
     if (!frame->brs || frame->len != n->len || seq >= n->count) {
-        n->corrupt++;
+        if (n->corrupt != UINT32_MAX) n->corrupt++;
         return;
     }
     uint8_t expected[64];
     payload(n, seq, expected);
     if (memcmp(expected, frame->data, n->len) != 0) {
-        n->corrupt++;
+        if (n->corrupt != UINT32_MAX) n->corrupt++;
     } else if (seq < n->next_seq) {
-        n->duplicate++;
+        if (n->duplicate != UINT32_MAX) n->duplicate++;
     } else {
         /* One transmitter, one ordered FIFO. Gaps contribute to TX - RX. */
         n->next_seq = seq + 1u;

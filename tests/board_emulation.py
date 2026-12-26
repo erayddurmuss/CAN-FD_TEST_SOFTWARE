@@ -5,6 +5,7 @@ This exercises compiled HAL + board code. It does not model CAN wiring or timing
 """
 from argparse import ArgumentParser
 from pathlib import Path
+from binascii import crc_hqx
 import struct
 import unittest
 
@@ -15,6 +16,8 @@ from unicorn.arm_const import (UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_A
 
 RCC, PWR, TIM2_CNT = 0x58024400, 0x58024800, 0x40000024
 FDCAN1, CAN_RAM = 0x4000A000, 0x4000AC00
+UART4, GPIOC = 0x40004C00, 0x58020800
+UART_READY = 0x600000  # TEACK & REACK
 STACK_TOP = 0x20020000
 
 
@@ -39,10 +42,16 @@ class BoardTests(unittest.TestCase):
         self.write(0x1FF1E800, 0x12345678)
         cpu.hook_add(UC_HOOK_MEM_READ, self.clock_ready, begin=RCC, end=PWR + 32)
         cpu.hook_add(UC_HOOK_MEM_WRITE, self.stack, begin=STACK_TOP - 4096, end=STACK_TOP - 1)
+        self.standby = []
+        for port in [0x58020000, 0x58020400]:
+            cpu.hook_add(UC_HOOK_MEM_WRITE, self.stb_write, begin=port + 0x18, end=port + 0x1B)
         self.call("main", self.sym["bench_board_poll"])
         self.step(0)
         self.assertEqual(self.state(), 0)  # No local inventory
         self.assertEqual(self.read(self.sym["SystemCoreClock"]), 64000000)
+
+    def stb_write(self, cpu, access, addr, size, value, ctx):
+        self.standby.append((addr, value, bool(self.read(RCC) & (1 << 16))))
 
     def read(self, addr):
         return struct.unpack("<I", self.cpu.mem_read(addr, 4))[0]
@@ -76,8 +85,10 @@ class BoardTests(unittest.TestCase):
     def state(self):
         return self.cpu.mem_read(self.sym["bench_board_state"], 1)[0]
 
-    def configure(self, route=1):
-        self.cpu.mem_write(self.sym["bench_board_config"], bytes([2, route, 0]))
+    def configure(self, route=1, gateway=False):
+        if gateway:
+            self.write(UART4 + 0x1C, UART_READY)
+        self.cpu.mem_write(self.sym["bench_board_config"], bytes([1 if gateway else 2, route, gateway]))
         self.step(0)
         self.assertEqual(self.state(), 1)
         self.assertEqual(self.read(self.sym["SystemCoreClock"]), 200000000)
@@ -103,6 +114,129 @@ class BoardTests(unittest.TestCase):
     def command(self, op, now, rate=2, run=42, pattern=1):
         frame = struct.pack("<8BIII", op, rate, 2, 1, 64, pattern, self.route, 1, run, 2, 500)
         self.receive_command(frame, now)
+
+    @staticmethod
+    def line(data):
+        return data + b"%04X\n" % crc_hqx(data, 0xFFFF)
+
+    def serial_rx(self, data):
+        for byte in data:
+            self.write(UART4 + 0x24, byte)
+            self.write(UART4 + 0x1C, UART_READY | 0x20)
+            self.call("UART4_IRQHandler")
+        self.write(UART4 + 0x1C, UART_READY)
+
+    def serial_tx(self):
+        sent = bytearray()
+        self.write(UART4 + 0x1C, UART_READY | 0x80)
+        while self.read(UART4) & 0x80:
+            self.call("UART4_IRQHandler")
+            sent.append(self.read(UART4 + 0x28))
+            self.assertLessEqual(len(sent), 8192)
+        self.write(UART4 + 0x1C, UART_READY)
+        return bytes(sent)
+
+    def test_standby_before_hse_and_unassigned(self):
+        lines = {0x58020018: 1 << 3, 0x58020418: 1 << 9}
+        self.assertEqual({addr for addr, _, hse in self.standby if not hse}, set(lines))
+        for addr, mask, _ in self.standby:
+            self.assertEqual(mask, lines[addr])
+        self.configure(route=2)
+        self.assertEqual(self.standby[-1][:2], (0x58020018, 1 << 19))
+
+    def test_gateway_counter_wrap(self):
+        self.configure(gateway=True)
+        self.serial_tx()
+        for name in ("rx_put", "rx_take", "tx_put", "tx_take"):
+            self.write(self.sym[name], 0xFFFFFFFA)
+        query = self.line(b"Q91AB0004")
+        self.serial_rx(query * 2)
+        for now in [1, 2]:
+            self.step(now)
+            self.assertEqual(self.serial_tx(), self.line(b"G91AB000401010178563412" + b"0" * 16))
+        self.assertEqual(self.read(self.sym["bench_uart_error"]), 0)
+
+    def test_peers_leave_shared_pins_unused(self):
+        self.configure(route=2)
+        self.assertEqual(self.read(GPIOC) & (0xF << 20), 0)
+        self.assertEqual(self.read(GPIOC + 0x24) & 0xFF00, 0)
+        self.assertEqual(self.read(UART4), 0)
+        self.assertEqual(self.read(RCC + 0xE8) & ((1 << 19) | (1 << 15)), 0)
+
+    def test_gateway_uart4_query_and_forward(self):
+        self.configure(route=2, gateway=True)
+        self.assertEqual(self.read(0x08000000 + 68 * 4), self.sym["UART4_IRQHandler"] | 1)
+        self.assertEqual(self.read(GPIOC) & (0xF << 20), 0xA << 20)
+        self.assertEqual(self.read(GPIOC + 0x24) & 0xFF00, 0x8800)
+        self.assertEqual(self.read(RCC + 0xE8) & ((1 << 19) | (1 << 15)), 1 << 19)
+        self.assertEqual(self.read(UART4 + 0x0C), 868)
+        self.assertEqual(self.read(UART4) & 0x2D, 0x2D)
+        boot = self.serial_tx()
+        self.assertTrue(boot.startswith(b"S01"))
+        self.assertEqual(boot, self.line(boot[:99]))
+        probe = self.line(b"QDEADBEEF")
+        self.serial_rx(probe[:7])
+        self.step(10)
+        self.assertEqual(self.serial_tx(), b"")
+        self.serial_rx(probe[7:])
+        self.step(20)
+        self.assertEqual(self.serial_tx(), self.line(b"GDEADBEEF01020178563412" + b"0" * 16))
+        self.assertEqual(self.read(self.tx), 0)
+        prepare = struct.pack("<8BIII", 2, 2, 1, 2, 64, 1, 2, 1, 42, 2, 500)
+        line = self.line(b"C" + prepare.hex().upper().encode())
+        self.serial_rx(b"C0B" + line[3:])
+        self.step(30)
+        self.assertEqual(self.read(self.tx), 0)
+        self.write(self.can + 0xD8, 1)
+        self.serial_rx(line)
+        self.step(40)
+        self.assertEqual(self.read(self.tx), 0x40000060)
+        self.assertEqual(self.cpu.mem_read(self.tx + 8, 20), prepare)
+        self.step(1000)
+        self.assertTrue(self.serial_tx().startswith(b"S0101000202"))
+
+    def test_gateway_uart_rx_fault(self):
+        self.configure(gateway=True)
+        self.serial_tx()
+        self.serial_rx(self.line(b"Q00000001")[:6])
+        self.write(UART4 + 0x1C, UART_READY | 0x2E)  # FE, NE, ORE, RXNE
+        self.call("UART4_IRQHandler")
+        self.assertEqual(self.read(self.sym["bench_uart_error"]), 0x0E)
+        self.assertEqual(self.read(UART4) & 0x20, 0)
+        self.step(123)
+        self.assertEqual(self.state(), 4)
+        self.assertTrue(self.serial_tx().startswith(b"S010506"))
+
+    def test_gateway_uart_rx_full(self):
+        self.configure(gateway=True)
+        self.serial_rx(b"A" * 1025)
+        self.step(1000)
+        self.assertEqual(self.read(self.sym["bench_uart_error"]), 0x10)
+        self.assertEqual(self.state(), 4)
+        self.assertEqual(self.read(self.tx), 0)
+
+    def test_gateway_uart_tx_full(self):
+        self.configure(gateway=True)
+        # Hold TX busy. One complete status report every 500 ms.
+        for tick in range(1, 90):
+            self.step(tick * 500000)
+        self.assertEqual(self.read(self.sym["bench_uart_error"]), 0x20)
+        self.assertEqual(self.state(), 4)
+        output = self.serial_tx()
+        self.assertEqual(len(output) % 104, 0)
+        self.assertTrue(output[-104:].startswith(b"S010506"))
+        for start in range(0, len(output), 104):
+            self.assertEqual(output[start:start+104], self.line(output[start:start+99]))
+
+    def test_gateway_uart_init_timeout(self):
+        self.cpu.mem_write(self.sym["bench_board_config"], bytes([1, 1, 1]))
+        def advance(*_):
+            self.write(TIM2_CNT, self.read(TIM2_CNT) + 500)
+        self.cpu.hook_add(UC_HOOK_MEM_READ, advance, begin=TIM2_CNT, end=TIM2_CNT+3)
+        self.step(0)
+        self.assertEqual(self.state(), 4)
+        self.assertEqual(self.read(self.sym["bench_uart_error"]), 0x40)
+        self.assertEqual(self.read(UART4), 0)
 
     def test_switch_and_transfer(self):
         self.configure()

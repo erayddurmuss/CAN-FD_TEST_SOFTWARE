@@ -1,10 +1,12 @@
-# CAN FD Lab 2.0
+# CAN FD Lab 3.0
 
-STM32H753VIT6 kartları için Türkçe test paneli, ağ geçidi ve düğüm yazılımı. Simülasyon çevrimdışı çalışır. Gerçek kart bağlantısı için kart kimlikleri, seçilen arayüzün sürücüsü ve fiziksel hat doğrulaması gerekir.
+STM32H753VIT6 kartları için Türkçe test paneli, ağ geçidi ve düğüm yazılımı. Simülasyon çevrimdışı çalışır. N01 üzerinde UART4, N02–N40 üzerinde FDCAN komut alıcısı çalışır. Tüm kartlar test kaynağı veya hedefi olabilir. Hazır sürüm [adres planına](docs/adresler.csv) göre iki ayrı klasörde 40’ar adet Intel HEX içerir. [Kartlara yükleme ve bağlantı](docs/ilk-kurulum.md) ile [yazılım doğrulama raporu](docs/dogrulama.md) ilk başvuru belgeleridir.
 
-## İlk deneme
+**Donanım uyarısı**  PC11 hem UART4 RX hem de SPI3 MISO işlevi için kullanılıyor. N01’e adaptör bağlamadan önce MCP2518FD’nin bu hattı sürmesini önle. [Bağlantı tablosunu](docs/board.md) kontrol et. Gerçek kart ve fiziksel hat sınaması yapılmadı.
 
-1. ZIP’i aç. Paketteki **CAN-FD-Lab-v2.html** dosyasını bilgisayarda Chrome veya Edge ile aç. Kaynak koddan çalışıyorsan `panel/index.html` de aynı arayüzü açar.
+## Simülasyonda ilk deneme
+
+1. ZIP’i aç. Paketteki **CAN-FD-Lab-v3.html** dosyasını bilgisayarda Chrome veya Edge ile aç. Kaynak koddan çalışıyorsan `panel/index.html` de aynı arayüzü açar.
 2. Üstte **Simülasyon**, ağda **40 / 40 aktif** yazdığını kontrol et. İlk sanal düğüm aynı zamanda ağ geçididir.
 3. **FDCAN1 · TCAN1472** seç. Düğüm 05’i kaynak, 37’yi hedef yap. Düğüm kutularına tıklayarak da seçim yapabilirsin. **Rastgele düğüm çifti seç** o anda aktif iki farklı kartı seçer. Her test boyunca kaynak ve hedef sabit kalır.
 4. **5 Mbit/s**, **64 bayt**, **Özel HEX**, **10.000 paket** ve **1000 µs** seç. İlk denemede hazır baytları kullanabilirsin. **Testi başlat** düğmesine bas. Simülasyonda varsayılan koşullarda 10.000 geçerli RX ve sıfır kayıp beklenir. Hazırlık ve son durum yanıtları gönderim süresine eklenir.
@@ -15,7 +17,7 @@ Hata senaryosu için **Simülasyon** menüsünde her 10 paketten birini düşür
 ## Ölçüm ekranı
 
 - **Mesaj üreteci** bölümünde 8 bayt seçip `DE AD BE EF 01 23 45 67` yazabilirsin. Boşluksuz yazım ve `0x` öneki kabul edilir. Seçilen boyla uyuşmayan veya geçersiz HEX dizisi testi engeller. Zar simgesi tek bir rastgele yük üretir. Özel HEX her pakette aynı baytları gönderir. Her paket için farklı veri istiyorsan **Sözde rastgele** desenini seç.
-- **Bit dizisi** ilk paketin veri alanını sekizer bayt gösterir. Zaman ekseni seçili veri hızından hesaplanır. Bit doldurma, başlık, CRC ve fiziksel gerilimler bu önizlemede yer almaz. **Paket akışı** kaynak ve hedefin durum raporlarından ayrı ayrı hesaplanır. Test sürerken son raporların zamanları farklı olabildiği için TX ile RX arasında geçici fark olabilir.
+- **Bit önizleme** ilk paketin veri alanını sekizer bayt gösterir. Zaman ekseni seçili veri hızından hesaplanır. Bit doldurma, başlık, CRC ve fiziksel gerilimler bu önizlemede yer almaz. **Paket akışı** kaynak ve hedefin durum raporlarından ayrı ayrı hesaplanır. Test sürerken son raporların zamanları farklı olabildiği için TX ile RX arasında geçici fark olabilir.
 - **Mesaj izleme** simülasyonda sanal CAN çerçevelerini gösterir. Satırı açarak tüm veriyi incele. CAN ID veya `N05` gibi düğüm adıyla ara. **Test verisi** ve **Kayıplar** filtreleri son testi kapsar. **Tüm mesajlar** önceki oturumları da içerebilir. Kaydırma veya duraklatma düğmesi görünümü dondurur. Test tamamlandığında ekran son kayıtları tutar. Oynat simgesi canlı takibe döner.
 - Mesaj tablosu en yeni 5.000 çerçeveyi saklar. İzleme CSV’si filtreye uyan tampon içeriğini eskiden yeniye verir. Uzun testlerde bütün paketleri kapsamayabilir. **Sonucu indir** tüm testin son sayaçlarını verir. **Olay günlüğü** komut akışını ve uyarıları gösterir.
 - Seri portta panel yalnızca geçit protokolünün komut ve durum mesajlarını görür. Zaman damgaları PC tarafındadır. Ham CAN trafiği kaydı için ayrı bir dinleme arayüzü gerekir. Panel anahtarı veya fiziksel bağlantıyı değiştiremez.
@@ -29,6 +31,8 @@ sequenceDiagram
     participant N as Tüm düğümler
     participant S as Kaynak
     participant D as Hedef
+    P->>G: UART4 kimlik sorgusu
+    G-->>P: Sorgu numarası, adres, profil, sürüm ve UID
     P->>G: SCAN
     G->>N: Durum isteği
     N-->>G: Adres, UID, profil, sayaçlar
@@ -39,7 +43,7 @@ sequenceDiagram
     end
     P->>G: PREPARE (oturum, uçlar, hız, yük, adet, aralık)
     G->>N: PREPARE
-    N-->>P: Geçit üzerinden READY
+    N-->>P: Geçit üzerinden READY ve ayar CRC-32
     Note over P,N: Tüm beklenen düğümler aynı hızda ve hazır olmalı
     P->>G: START
     G->>N: START
@@ -64,7 +68,7 @@ sequenceDiagram
 
 ## Gerçek karta geçiş
 
-`EWARM/Project.eww` üzerinden aç. Mevcut CubeMX pin dosyası korunmuştur. Adres atanan kartın saat geçişi ve FDCAN ayarları uygulama açılışında yapılır. `main.c` eklemeleri CubeMX kullanıcı alanlarındadır. Donanım yolunu değiştirirken karttaki fiziksel anahtarın konumunu da kontrol et.
+`EWARM/Project.eww` üzerinden aç. CubeMX proje dosyasında STB başlangıç seviyeleri yüksek tutulur. Seri bağlantı için PC10 ve PC11 geçitte çalışma anında AF8 olarak yapılandırılır. Adres atanan kartın saat geçişi ve FDCAN ayarları uygulama açılışında yapılır. `main.c` eklemeleri CubeMX kullanıcı alanlarındadır. Donanım yolunu değiştirirken karttaki fiziksel anahtarın konumunu da kontrol et.
 
 | Profil | Simülasyon | STM32 tarafı |
 | --- | --- | --- |
@@ -75,9 +79,9 @@ sequenceDiagram
 
 TCAN3413 yolu için 8 Mbit/s seçeneği parça ve hat doğrulamasına kadar kapalıdır. Sanal SPI profilleri yalnızca ortak komut mantığını çalıştırır. Simülatör fiziksel yayılımı, hataları, arbitrajı ve SPI gecikmelerini modellemez.
 
-1. [Kart bağlantısı ve UID tablosu](docs/board.md) ile her karta benzersiz adres ve tek ağ geçidi belirle. Ortak derleme bu tabloyu içerir. Kaynak, hedef, hız, yük boyu veya aralık değiştiğinde yeniden derleme gerekmez. Eşleşmeyen kart kendiliğinden gönderim yapmaz.
-2. PC arayüzü belirlendiğinde geçitte `bench_board_serial_poll` ve `bench_board_serial_write` işlevlerini gerçek UART veya USB sürücüsüne bağla. Tarayıcı `Web Serial` üzerinden 115200 8N1 kullanır. Güvenli tarayıcı bağlamı ve kullanıcı izni gerekir. Mevcut kod seri port pinlerini kendiliğinden yapılandırmaz.
-3. Önce iki kartla kısa hatta dene. 40 karta ve 80 metreye geçmeden saat, TDC, topoloji, besleme ve sonlandırmaları ölç. Protokol güvenilen, ayrılmış bir test hattı içindir. CRC iletim hatalarını yakalar, komut gönderenin kimliğini doğrulamaz.
+1. [Hazır adresli HEX dosyaları](docs/build.md) için UID girilmez. Kaynaktan derlemede `Core/Inc/bench_config.h` dosyasında adres 0 varsayılır. Bu ayar envanteri olmayan kartı sessiz tutar. IAR ile sabit adres kullanacaksan projeye `BENCH_FIXED_ADDRESS=17`, `BENCH_FIXED_ROUTE=1`, `BENCH_USE_INVENTORY=0` gibi tanımları ver. 1 adresi otomatik olarak geçittir.
+2. N01’e [UART4 bağlantısını](docs/board.md) yaptıktan sonra **Seri porta bağlan** ile portu seç. Panelde profil geçitten okunur. **Adresler** ekranı adres, rol, durum CAN kimliği ve UID’yi gösterir. Beklenen kartların tümü doğrulandığında **UID listesini indir** komutu `tools/inventory.py` ile uyumlu özel envanteri üretir. Bu dosyayı herkese açık depoya yükleme.
+3. Hızı, kaynak ve hedefi, periyodu ve veriyi panelden değiştirebilirsin. FDCAN kanalını değiştirmek için her kartın yeni profile ait yazılımı ve seçici konumu birlikte değiştirilir. Hattaki tüm kartlar aynı yazılım sürümünü kullanmalıdır. Seri bağlantı ve test ağı yalnızca güvenilir cihazlarla kullanılmalıdır.
 
 ## Kod ve kontroller
 
@@ -86,6 +90,7 @@ TCAN3413 yolu için 8 Mbit/s seçeneği parça ve hat doğrulamasına kadar kapa
 | `Core/Src/bench.c` | Düğüm durumları, zamanlama, paket üretimi ve doğrulama |
 | `Core/Src/bench_bridge.c` | Seri çerçeveleme, CRC, geçit ve yerel düğüm |
 | `Core/Src/bench_board.c` | TIM2, FDCAN, saatler, STB ve kart sürücü bağlantıları |
+| `Core/Src/bench_uart.c` | N01 için kesmeli UART4, tamponlar ve hata yönetimi |
 | `panel/controller.js` | Hazırlık ve duruş onayları, zaman aşımı, sonuç toplama |
 | `panel/app.js` | Türkçe panel, Web Serial bağlantısı ve CSV |
 | `panel/instrument.js` | HEX, bit grafiği, mesaj tamponu, filtreler ve çerçeve ayrıntıları |
@@ -97,10 +102,10 @@ Proje kökünde C11, Node.js 20+ ve Python 3.10+ ile şu kontroller çalıştır
 ```sh
 tools/check.sh
 node tests/test_matrix.js
-python3 tools/bundle.py dist/CAN-FD-Lab-v2.html
+python3 tools/bundle.py dist/CAN-FD-Lab-v3.html
 python3 tests/test_panel.py
 ```
 
 `tests/test_matrix.js` aynı sanal ağ üzerinde 40 × 39 yönlü çifti her açık FDCAN hızında üçer özel veri paketiyle dener. Toplam 7.800 oturumda hedefin sayaçlarını ve sanal hatta gözlenen baytları karşılaştırır. [Kart yazılımı testinde](docs/board.md#isteğe-bağlı-kart-kodu-testi) ARM GCC ile derlenen kod, taklit edilen çevrebirim kayıtlarıyla çalıştırılır. Bu kontroller 80 metrelik kablo ve 40 fiziksel kart için hız veya güvenilirlik garantisi vermez.
 
-Tarayıcı testi Python Playwright ve Chromium kullanır. `tools/bundle.py` tek dosyalık paneli `dist/CAN-FD-Lab-v2.html` içine yazar. Hazır paneli kullanmak için geliştirici araçları gerekmez. C düğümü, geçit veya simülasyon değiştiğinde önce Zig 0.13.0 ile `tools/build_wasm.sh` çalıştır. Ardından testleri tekrarla ve tek dosyayı yeniden üret. Yazı tipi [Inter](panel/fonts/OFL.txt) SIL OFL 1.1 lisansıyla pakete dahildir.
+Tarayıcı testi Python Playwright ve Chromium kullanır. `tools/bundle.py` tek dosyalık paneli `dist/CAN-FD-Lab-v3.html` içine yazar. Hazır paneli kullanmak için geliştirici araçları gerekmez. C düğümü, geçit veya simülasyon değiştiğinde önce Zig 0.13.0 ile `tools/build_wasm.sh` çalıştır. Ardından testleri tekrarla ve tek dosyayı yeniden üret. Yazı tipi [Inter](panel/fonts/OFL.txt) SIL OFL 1.1 lisansıyla pakete dahildir.

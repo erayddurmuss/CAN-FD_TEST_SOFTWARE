@@ -19,6 +19,7 @@
       </div>
       <nav>
         <button id="home" aria-current="page"><i data-icon="pulse"></i>Ölçüm</button>
+        <button id="addressBook"><i data-icon="network"></i>Adresler</button>
         <button id="past"><i data-icon="history"></i>Test geçmişi</button>
       </nav>
       <div class="tools right">
@@ -183,13 +184,13 @@
             <div class="pane-title">
               <h2><i data-icon="pulse"></i>Grafik</h2>
               <div class="subnav right">
-                <button id="bits" aria-pressed="true">Bit dizisi</button
+                <button id="bits" aria-pressed="true">Bit önizleme</button
                 ><button id="packets" aria-pressed="false">Paket akışı</button>
               </div>
             </div>
             <div class="plot">
               <div id="bitHead" class="row">
-                <span class="key"><em class="tx"></em>Veri önizlemesi</span>
+                <span class="key"><em class="tx"></em>Teorik veri dizisi</span>
                 <span class="right mono" id="period"></span>
               </div>
               <div id="rateHead" class="row" hidden>
@@ -359,7 +360,7 @@
     </main>
     <footer>
       <span id="footerMode">Sanal ağ · Fiziksel ölçüm yapılmıyor</span><span id="channel"></span
-      ><span class="right">CAN FD · 29 bit</span><span>Nominal 500 kbit/s</span><span>v2.0</span>
+      ><span class="right">CAN FD · 29 bit</span><span>Nominal 500 kbit/s</span><span>v3.0</span>
     </footer>
     <dialog id="dialog">
       <div class="pane-title">

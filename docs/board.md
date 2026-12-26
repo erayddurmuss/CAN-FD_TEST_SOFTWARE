@@ -1,12 +1,31 @@
 # STM32H753VIT6 kart bağlantısı
 
-Kartın saatleri, CAN sürücüsü ve seri geçit kancaları `Core/Src/bench_board.c` içinde bulunur. Mevcut CubeMX dosyası korunur. `main.c` içindeki çağrılar `USER CODE` alanlarındadır. Tekrar kod üretildiğinde IAR projesinde `bench.c`, `bench_bridge.c` ve `bench_board.c` dosyalarının hâlâ bulunduğunu kontrol et. Saat ağacı değiştirilirse `setup_clock()` önkoşullarını da gözden geçir.
+Kartın saatleri ve CAN sürücüsü `Core/Src/bench_board.c`, geçidin seri sürücüsü `Core/Src/bench_uart.c` içindedir. Tekrar kod üretildiğinde IAR projesinde `bench.c`, `bench_bridge.c`, `bench_board.c` ve `bench_uart.c` dosyalarının bulunduğunu kontrol et. Saat ağacı değiştirilirse `setup_clock()` önkoşullarını da gözden geçir.
+
+## N01 geçidinin PC bağlantısı
+
+**PC10 ve PC11, kartta SPI3 ile ortaktır.** N01 geçidinin yazılımı bu iki ucu UART4 olarak kullanır. USB–UART adaptörünü bağlamadan önce SPI3 yolundaki MCP2518FD’yi ayır veya yonga seçiminin donanımda sürekli pasif olduğunu ve MISO çıkışının yüksek empedansta kaldığını doğrula. Aynı hattı iki çıkışın sürmesi donanıma zarar verebilir. PA15, CubeMX’te NSS girişidir. Yazılım bu ucu sürmez. Yalnızca SPI saatini kapatmak MCP2518FD’nin MISO çıkışını garanti altına almaz.
+
+| N01 bağlantısı | MCU bacağı | 3,3 V USB–UART adaptörü |
+| --- | --- | --- |
+| PC10, SPI3_SCK yerine UART4_TX, AF8 | 78 | RX |
+| PC11, SPI3_MISO yerine UART4_RX, AF8 | 79 | TX |
+| GND | Kart toprağı | GND |
+
+Adaptörün besleme çıkışını bağlama. 5 V lojik veya RS-232 seviyeleri kullanma. Pin numaraları LQFP100 kılıfındaki MCU bacaklarını gösterir. Konnektör bağlantılarını kart şemasından kontrol et. [ST pin tablosu](https://github.com/STMicroelectronics/STM32_open_pin_data/blob/master/mcu/STM32H753VITx.xml) ve [AF seçimleri](https://github.com/STMicroelectronics/STM32_open_pin_data/blob/master/mcu/IP/GPIO-STM32H747_gpio_v1_0_Modes.xml) bu modelde bu iki işlevi doğrular.
+
+CubeMX SPI3 pin tanımları projede saklıdır. Dahili FDCAN sürümlerinde SPI1 ve SPI3 başlatma çağrıları `USER CODE` alanında atlanır. Geçitte saatler kurulduktan sonra UART4 açılır. N02–N40 kartlarında UART4 etkinleştirilmez. CubeMX’te ikinci bir UART4 sürücüsü veya kesme işleyicisi üretme.
+
+- Seri ayarı **115200 bit/s, 8N1**, akış kontrolü kapalı. UART4 için 100 MHz APB1 ve BRR=868 kullanılır. Panelin ilk kimlik sorgusuna geçit doğrudan yanıt verir. Bu işlem PC bağlantısını kontrol eder. CAN iletişiminin ayrıca doğrulanması gerekir.
+- 40 kartın normal durum trafiği yaklaşık 8.320 bayt/s tutar. 8N1 kapasitesi yön başına 11.520 bayt/s’dir. UART4 kesmesi baytları 1.024 baytlık RX ve 8.192 baytlık TX kuyruklarıyla taşır. Ana döngü her geçişte en fazla bir komut işler. Tamponda eksik durum satırı gönderilmez. Son hata için 128 bayt ayrılır.
+- `bench_uart_error` ilk hatayı donanım sıfırlamasına kadar tutar. Alt dört bit UART’ın PE, FE, NE ve ORE bayraklarıdır. 0x10 RX taşması, 0x20 TX taşması ve 0x40 açılış zaman aşımıdır. Hata halinde geçit CAN çıkışını beklemeye alır ve yeni komut işlemez. Hâlâ gönderim yapabiliyorsa hata durumunu PC’ye iletir. Diğer kartlarda devam komutu kesildiğinde 2,5 saniyelik koruma devreye girer.
 
 ## İlk devreye alma
 
-- Envanter yoksa veya UID eşleşmezse açılış adresi 0’dır. FDCAN başlatılmaz. GPIO hazırlığının sonunda iki STB çıkışı da yüksek tutulur. Mevcut CubeMX kodu GPIO hazırlığı sırasında kısa süreliğine düşük seviye yazdığı için hat bağlanmadan önce STB seviyelerini ve açılış davranışını kartta ölç.
+- Sabit adresli yazılımlarda N01 geçittir. N02–N40 kartları kendi numarasına ve aynı FDCAN yoluna ait yazılımı alır. Bir kart yazılımını iki karta yüklemek aynı adreste çakışmaya yol açabilir.
+- Sabit adres 0 ise hiçbir UID eşleşmediğinde iki FDCAN denetleyicisi de durur. Aygıt yazılımı iki STB çıkışını HSE açılmadan önce yüksek seviyeye getirir. Sıfırlama sırasında GPIO çıkışları etkinleşene kadar hat seviyesini karttaki bağlantılar belirler.
 - Her kartta aynı yazılım kullanılabilir. İlk denemede C-SPY üzerinden `bench_board_config.route` ve `bench_board_config.gateway` alanlarını ayarla. En son `bench_board_config.address` alanına hatta benzersiz bir 1–40 adresi yaz. Tek kartta `gateway=1`, diğerlerinde `gateway=0` kullan. Geçit de bu adreslerden birini alır.
-- Elle girilen alanlar RAM’dedir. Envanter kullanmadığında sıfırlama sonrası adresi yeniden vermek gerekir. Panel atanan adresleri ve UID’leri durum mesajlarından öğrenir. İki kartın aynı adresi kullanması fiziksel hatta çakışma yaratabilir.
+- Elle girilen alanlar RAM’dedir. Sabit adres veya envanter kullanmadığında sıfırlama sonrası adresi yeniden vermek gerekir. Panel atanan adresleri ve UID’leri durum mesajlarından öğrenir. İki kartın aynı adresi kullanması fiziksel hatta çakışma yaratabilir.
 - `bench_board_state` değeri `BOARD_ACTIVE` olunca kart ikinci kez yapılandırılmaz. `BOARD_BAD_CONFIG`, `BOARD_CLOCK_ERROR`, `BOARD_PORT_ERROR` ve `BOARD_BUS_OFF` durumlarında hatayı giderdikten sonra kartı sıfırla. Bu durumlarda panel komutu tek başına kartı başlatmaz. Hattan kopan düğüm kendi arızasını gönderemeyebilir.
 
 | route | Kontrolcü | Alıcı-verici | STB | Durum |
@@ -20,7 +39,7 @@ Bütün kartların fiziksel seçicisi aynı rotaya ayarlanmalı. Panelde rota se
 
 ## Açılışta otomatik adresleme
 
-Kartların UID listesini bir kez hazırlayarak hepsine aynı derlenmiş yazılımı yükleyebilirsin. Envanter yazılıma salt okunur olarak gömülür. Her kart açılışta yalnızca kendi UID kaydını uygular. Listeyi veya rotayı değiştirirsen ortak yazılımı yeniden derleyip kartlara yükle. Hız, paket boyutu ve kaynak/hedef seçimi için bu işlem gerekmez.
+Sabit adresli yazılım kullanan kartlarda bu adımı atla. Envanter kullanırsan `BENCH_FIXED_ADDRESS=0` olmalı. Kartların UID listesini bir kez hazırlayarak hepsine aynı derlenmiş yazılımı yükleyebilirsin. Envanter yazılıma salt okunur olarak gömülür. Her kart açılışta yalnızca kendi UID kaydını uygular. Listeyi veya rotayı değiştirirsen ortak yazılımı yeniden derleyip kartlara yükle. Hız, paket boyutu ve kaynak/hedef seçimi için bu işlem gerekmez.
 
 1. Proje kökünde UTF-8 biçiminde, virgülle ayrılmış `inventory.csv` oluştur. İlk satıra `id,uid,route,gateway` yaz. Sonraki her satır bir karttır.
 2. `id` değerlerini 1’den başlayarak boşluk bırakmadan dağıt. En fazla 40 kart kullanılabilir. Tüm satırlarda aynı `route` değerini (1 veya 2) kullan. Tek bir kart için `gateway` değerini 1, diğerlerinde 0 yap.
@@ -45,13 +64,12 @@ Komut ve durum çerçeveleri CAN FD biçiminde, BRS kapalı gönderilir. Test ve
 
 ## Fiziksel katmana bırakılan işler
 
-- Projede PC bağlantısının UART/USB pinleri belirlenmemiştir. Geçitte `bench_board_serial_poll()` içinde RX kuyruğundan alınan baytları ana döngüde `bench_board_feed(bytes, len)` ile aktar. `bench_board_serial_write(bytes, len)` içinde baytları geri dönmeden TX kuyruğuna kopyala. Kesmede doğrudan protokol çağırma. Bu zayıf fonksiyonlar varsayılan olarak işlem yapmaz. Seri bağlantıyı saat geçişinden sonra aç. 115200 8N1 hızında 40 kartın düzenli durum trafiği yaklaşık 8320 bayt/s tutar. Komut sonrası yoğunluk için tampon ayır ve taşmayı izle.
 - `bench_board_open_external()` gelecek MCP2518FD sürücüsünün girişidir. Varsayılanı denemeyi reddeder. Yollar 3 ve 4 için osilatörü ve CS hatlarını doğrula. CubeMX şu anda PA4 ve PA15 hatlarını NSS girişleri olarak tanımlıyor. Mevcut 4 bit SPI çerçevesi ve 25 MHz seri saat ayarı da sürücü eklenirken değiştirilmeli.
 - 80 metre hat ve 40 kart üzerinde zamanlama garantisi yoktur. Önce kısa hatta iki kartla 2 Mbit/s ve 64 bayt dene. Osiloskopta bit süreleri, STB ve TDC değerleri ile iki uçtaki sonlandırmayı doğrulayarak mesafeyi, kart sayısını ve hızı ayrı ayrı artır.
 
 ## İsteğe bağlı kart kodu testi
 
-`tests/board_emulation.py` Cortex-M7 için derlenmiş denetim ELF’ini Unicorn altında çalıştırır. Test, saat hazır bayraklarını ve FDCAN kayıtlarını bellekte taklit eder. Fiziksel veri yolu, ACK üreten bir alıcı, kesin zamanlama veya IAR’ın kod üretimi bu testin kapsamı dışındadır.
+`tests/board_emulation.py` Cortex-M7 için derlenmiş denetim ELF’ini Unicorn altında çalıştırır. Test, saat hazır bayraklarını, UART4 ve FDCAN kayıtlarını bellekte taklit eder. Fiziksel veri yolu, ACK üreten bir alıcı, kesin zamanlama veya IAR’ın kod üretimi bu testin kapsamı dışındadır.
 
 Bulut ortamında envanter eklenmemiş temiz denetim derlemesini kullan. Python ortamında `unicorn==2.1.4` ve `pyelftools==0.32` gerekir. Proje kökünde şu komutları çalıştır. İkinci komutta ilk komutun bildirdiği ELF yolunu kullan.
 
@@ -60,6 +78,6 @@ python3 /workspace/.stm32/check-h753.py
 python3 tests/board_emulation.py /path/to/check.elf
 ```
 
-Test simge tablosu korunmuş ARM GCC denetim derlemesini bekler. Hız değişimlerinde geciken INIT yanıtını, aynı hızda RX içeriğinin korunmasını, TX onayını, zaman sayacı taşmasını, 64 bayt özel veriyi, hatalı adresi, FIFO taşmasını ve Bus-Off durumunu sınar. FDCAN hız değişirken sürücü INIT yanıtına 4 ms ek süre verir. Komut için TXBTO onayı beklenir. Son veri çerçevesi dâhil, TXBTO görülmeden TX isteğinin kaybolması başarı sayılmaz.
+Test simge tablosu korunmuş ARM GCC denetim derlemesini bekler. UART4 kesme vektörü, pinler, parçalı kimlik sorgusu, CRC, geçitten FDCAN2’ye komut aktarımı, kuyruk sınırları, hata bayrakları, 32 bit sayaç taşması ve STB açılış sırası kontrol edilir. Hız değişimlerinde geciken INIT yanıtını, aynı hızda RX içeriğinin korunmasını, TX onayını, zaman sayacı taşmasını, 64 bayt özel veriyi, hatalı adresi, FIFO taşmasını ve Bus-Off durumunu sınar. FDCAN hız değişirken sürücü INIT yanıtına 4 ms ek süre verir. Komut için TXBTO onayı beklenir. Son veri çerçevesi dâhil, TXBTO görülmeden TX isteğinin kaybolması başarı sayılmaz.
 
-IAR projesinin `EWARM/stm32h753xx_flash.icf` dosyasında CSTACK alanı 1024 bayttır. Testin raporladığı tepe değer yalnızca emülasyonda çalıştırılan GCC yollarındaki bellek yazılarını kapsar. Gerçek seri sürücüyü eklediğinde C-SPY ile kesmeler ve seri çağrı zinciri dâhil en yüksek yığın kullanımını kontrol et. Büyük haberleşme tamponlarını yığına koyma.
+IAR projesinin `EWARM/stm32h753xx_flash.icf` dosyasında CSTACK alanı UART4 kesmeleri için pay bırakacak şekilde 8192 bayta çıkarıldı. Testin raporladığı tepe değer yalnızca emülasyonda çalıştırılan GCC yollarındaki bellek yazılarını kapsar. Kart üzerinde C-SPY ile kesmeler ve seri çağrı zinciri dâhil en yüksek yığın kullanımını kontrol et. Büyük haberleşme tamponlarını yığına koyma.

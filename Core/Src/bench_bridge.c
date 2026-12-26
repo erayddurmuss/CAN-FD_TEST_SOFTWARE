@@ -91,6 +91,34 @@ static bool decode(const char *line, BenchFrame *f)
     return f->data[7] == 1 && f->data[0] >= B_SCAN && f->data[0] <= B_PAYLOAD;
 }
 
+/* A fresh host nonce verifies the two directions of the PC link before
+ * the panel enables bus commands. A probe never queues a CAN frame. */
+static bool identify(BenchBridge *b)
+{
+    const char *q = b->line;
+    if (q[0] != 'Q') return false;
+    for (unsigned i = 1; i <= 8; ++i)
+        if (digit(q[i]) < 0) return false;
+    char line[44];
+    uint16_t crc = checksum(q, 9);
+    hex(line, (uint8_t)(crc >> 8));
+    hex(line + 2, (uint8_t)crc);
+    if (memcmp(q + 9, line, 4)) return false;
+    line[0] = 'G';
+    memcpy(line + 1, q + 1, 8);
+    hex(line + 9, b->node.address);
+    hex(line + 11, b->node.route);
+    hex(line + 13, 1u);
+    for (unsigned i = 0; i < 12; ++i)
+        hex(line + 15 + i * 2, b->node.uid[i]);
+    crc = checksum(line, 39);
+    hex(line + 39, (uint8_t)(crc >> 8));
+    hex(line + 41, (uint8_t)crc);
+    line[43] = '\n';
+    b->write(b->sink, line, sizeof line);
+    return true;
+}
+
 void bridge_feed(BenchBridge *b, const char *bytes, uint16_t len, uint32_t now_us)
 {
     for (unsigned i = 0; i < len; ++i) {
@@ -98,6 +126,10 @@ void bridge_feed(BenchBridge *b, const char *bytes, uint16_t len, uint32_t now_u
             /* Poison an overlong line through its terminator. */
             if (b->used < sizeof b->line) b->line[b->used++] = bytes[i];
             else b->used = (uint8_t)(sizeof b->line + 1);
+            continue;
+        }
+        if (b->used == 13u && identify(b)) {
+            b->used = 0;
             continue;
         }
         BenchFrame f = {0};

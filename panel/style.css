@@ -1581,3 +1581,36 @@ dialog::backdrop {
     letter-spacing: 0;
   }
 }
+
+dialog:has(.roster) {
+  width: min(800px, 96vw);
+}
+.roster {
+  max-height: min(60dvh, 550px);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.roster td:nth-child(1),
+.roster td:nth-child(3),
+.roster td:nth-child(5) {
+  font-family: var(--mono);
+}
+.roster .bad {
+  color: var(--bad);
+}
+@media (max-width: 1000px) {
+  nav button {
+    padding-inline: 9px;
+  }
+  header {
+    gap: 10px;
+  }
+  nav button i {
+    display: none;
+  }
+}
+@media (max-width: 405px) {
+  nav button {
+    padding-inline: 6px;
+  }
+}

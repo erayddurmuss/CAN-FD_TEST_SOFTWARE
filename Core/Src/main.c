@@ -89,6 +89,17 @@ int main(void)
   HAL_Init();
 
   /* USER CODE BEGIN Init */
+  /* Enter standby before waiting for the external crystal or PLL. */
+  __HAL_RCC_GPIOA_CLK_ENABLE();
+  __HAL_RCC_GPIOB_CLK_ENABLE();
+  HAL_GPIO_WritePin(CAN1_STB_GPIO_Port, CAN1_STB_Pin, GPIO_PIN_SET);
+  HAL_GPIO_WritePin(CAN2_STB_GPIO_Port, CAN2_STB_Pin, GPIO_PIN_SET);
+  GPIO_InitTypeDef stb = {0};
+  stb.Mode = GPIO_MODE_OUTPUT_PP;
+  stb.Pin = CAN1_STB_Pin;
+  HAL_GPIO_Init(CAN1_STB_GPIO_Port, &stb);
+  stb.Pin = CAN2_STB_Pin;
+  HAL_GPIO_Init(CAN2_STB_GPIO_Port, &stb);
 
   /* USER CODE END Init */
 
@@ -297,6 +308,7 @@ static void MX_SPI1_Init(void)
 {
 
   /* USER CODE BEGIN SPI1_Init 0 */
+  if (bench_board_config.route != 4u) return;
 
   /* USER CODE END SPI1_Init 0 */
 
@@ -345,6 +357,7 @@ static void MX_SPI3_Init(void)
 {
 
   /* USER CODE BEGIN SPI3_Init 0 */
+  if (bench_board_config.route != 3u) return;
 
   /* USER CODE END SPI3_Init 0 */
 
@@ -405,10 +418,10 @@ static void MX_GPIO_Init(void)
   __HAL_RCC_GPIOD_CLK_ENABLE();
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(CAN2_STB_GPIO_Port, CAN2_STB_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(CAN2_STB_GPIO_Port, CAN2_STB_Pin, GPIO_PIN_SET);
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(CAN1_STB_GPIO_Port, CAN1_STB_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(CAN1_STB_GPIO_Port, CAN1_STB_Pin, GPIO_PIN_SET);
 
   /*Configure GPIO pin : CAN2_STB_Pin */
   GPIO_InitStruct.Pin = CAN2_STB_Pin;

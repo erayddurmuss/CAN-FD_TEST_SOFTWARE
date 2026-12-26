@@ -64,6 +64,7 @@ class Monitor {
   }
   // Only board management data is available over the serial link.
   serial(line, us) {
+    if (!['S', 'C'].includes(line[0])) return;
     const rx = line[0] === 'S';
     if (rx && !statusLine(line)) return;
     const src = rx ? parseInt(line.slice(1, 3), 16) : 0;

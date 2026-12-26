@@ -180,6 +180,7 @@ function csv(rows) {
       'Bayt',
       'Desen',
       'Özel veri HEX',
+      'Ayar CRC32',
       'İstenen paket',
       'Aralık µs',
       'TX kuyruğu',
@@ -212,6 +213,7 @@ function csv(rows) {
       r.len,
       PATTERNS[r.pattern],
       r.pattern === 4 && Array.isArray(r.payload) ? r.payload.map(hex).join(' ') : '',
+      r.configCRC == null ? '' : r.configCRC.toString(16).padStart(8, '0').toUpperCase(),
       r.count,
       r.interval,
       r.tx,
@@ -238,13 +240,12 @@ function downloadCSV(values, name) {
       .replace(/^[\s=+@-]/, "'$&")
       .replaceAll('"', '""') +
     '"';
+  downloadText('\ufeff' + values.map((r) => r.map(cell).join(';')).join('\r\n'), name);
+}
+function downloadText(content, name) {
   const a = document.createElement('a');
   a.download = name;
-  a.href = URL.createObjectURL(
-    new Blob(['\ufeff', values.map((r) => r.map(cell).join(';')).join('\r\n')], {
-      type: 'text/csv;charset=utf-8',
-    }),
-  );
+  a.href = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }));
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
@@ -485,6 +486,7 @@ $('swap').onclick = () => {
 };
 $('defaults').onclick = () => {
   defaults();
+  if (serial?.gateway) $('route').value = serial.gateway.route;
   if (sim) {
     offline.clear();
     dropEvery = 0;
@@ -499,7 +501,7 @@ function healthy(n) {
   return !!n && n.state !== 5 && !n.off && !n.error;
 }
 function scan() {
-  if (bench.busy || abortedLink) return;
+  if (bench.busy || abortedLink || (!sim && !serial?.gateway)) return;
   // A scan must not inherit a previous sweep. Keep UID collision history.
   bench.nodes.clear();
   scanUntil = bench.now + 900;
@@ -545,7 +547,45 @@ class SerialLink {
     this.reader = this.port.readable.getReader();
     this.writer = this.port.writable.getWriter();
   }
+  identify() {
+    this.nonce = Array.from(crypto.getRandomValues(new Uint8Array(4)), hex).join('');
+    this.deadline = performance.now() + 3000;
+    const probe = gatewayQuery(this.nonce);
+    this.send(probe);
+    // Retry once if the first newline terminated an old fragment or the
+    // gateway was still booting. Ordinary CAN commands are never retried here.
+    this.retry = setTimeout(() => {
+      if (!this.gateway && !this.closed) this.send(probe);
+    }, 1000);
+    this.timeout = setTimeout(() => {
+      if (!this.gateway && !this.closed)
+        serialLost(this, 'Geçit yanıt vermedi. UART4 bağlantısını ve yazılım sürümünü kontrol edin.');
+    }, 3000);
+  }
+  accept(line, manager) {
+    if (this.closed || serial !== this) return;
+    if (!this.gateway) {
+      if (performance.now() >= this.deadline) return;
+      const gateway = gatewayResponse(line, this.nonce);
+      if (!gateway) return;
+      clearTimeout(this.retry);
+      clearTimeout(this.timeout);
+      this.gateway = gateway;
+      manager.addresses.set(gateway.id, gateway.uid);
+      manager.seen.set(gateway.uid, gateway.id);
+      $('route').value = gateway.route;
+      setScope(false);
+      log(addr(gateway.id) + ' geçidi doğrulandı · ' + ROUTES[gateway.route] + ' · UART4', 'ok');
+      scan();
+      changeSettings();
+      return;
+    }
+    if (line.startsWith('G') && gatewayResponse(line, this.nonce)) return;
+    monitor.serial(line, Math.floor((performance.now() - this.epoch) * 1000));
+    manager.ingest(line);
+  }
   send(line) {
+    if (!this.gateway && line[0] !== 'Q') return;
     const queuedAt = performance.now();
     this.writes = this.writes
       .then(async () => {
@@ -554,7 +594,8 @@ class SerialLink {
         const timer = setTimeout(() => serialLost(this), 1100);
         try {
           await this.writer.write(new TextEncoder().encode(line));
-          if (serial === this) monitor.serial(line, Math.floor((performance.now() - this.epoch) * 1000));
+          if (serial === this && line[0] === 'C')
+            monitor.serial(line, Math.floor((performance.now() - this.epoch) * 1000));
         } finally {
           clearTimeout(timer);
         }
@@ -572,9 +613,7 @@ class SerialLink {
         if (done) break;
         for (const ch of decoder.decode(value, { stream: true })) {
           if (ch === '\n') {
-            if (serial === this)
-              monitor.serial(fragment, Math.floor((performance.now() - this.epoch) * 1000));
-            manager.ingest(fragment);
+            this.accept(fragment, manager);
             fragment = '';
           } else if (fragment.length < 106) fragment += ch;
         }
@@ -588,6 +627,8 @@ class SerialLink {
   }
   async close() {
     this.closed = true;
+    clearTimeout(this.retry);
+    clearTimeout(this.timeout);
     try {
       await this.reader?.cancel();
     } catch {}
@@ -600,15 +641,16 @@ class SerialLink {
     } catch {}
   }
 }
-function serialLost(link) {
+function serialLost(link, reason = 'Seri bağlantı kesildi. Yeniden bağlanın.') {
   if (serial !== link) return;
   monitor.dirty = true;
   abortedLink = true;
   serial = null;
   bench.disconnected();
-  log('Seri bağlantı kesildi. Otomatik simülasyona geçilmedi.', 'error');
+  scanUntil = 0;
+  log(reason, 'error');
   link.close();
-  toast('Bağlantı kesildi. Yeniden bağlanın.');
+  toast(reason);
   paint();
 }
 async function connect() {
@@ -637,8 +679,9 @@ async function connect() {
     bench = new Coordinator((line) => link.send(line), log, record, size);
     lastClock = performance.now();
     link.listen(bench);
-    log('Seri port açıldı · 115200 bit/s. Durum mesajları bekleniyor.');
-    scan();
+    scanUntil = 0;
+    log('Seri port açıldı · 115200 bit/s. UART4 geçidi sorgulanıyor.');
+    link.identify();
   } catch (e) {
     if (link) await link.close();
     if (e.name !== 'NotFoundError') {
@@ -666,7 +709,14 @@ $('port').onclick = async () => {
 };
 $('setup').onsubmit = (e) => {
   e.preventDefault();
-  if (bench.busy || abortedLink || connecting || scanUntil || (!sim && num('route') > 2)) return;
+  if (
+    bench.busy ||
+    abortedLink ||
+    connecting ||
+    scanUntil ||
+    (!sim && (!serial?.gateway || num('route') !== serial.gateway.route))
+  )
+    return;
   try {
     bench.start(config());
     if (monitor.endSnapshot) monitor.freeze(false);
@@ -698,6 +748,77 @@ $('stop').onclick = () => {
 function details(rows) {
   return '<dl>' + rows.map(([k, v]) => '<dt>' + k + '</dt><dd>' + v + '</dd>').join('') + '</dl>';
 }
+// The host inventory is exported only after seeing one real, complete network.
+// No UID is guessed or persisted, and simulator identities never enter the file.
+function statusId(id) {
+  return '0x' + (0x100 + id).toString(16).toUpperCase().padStart(3, '0');
+}
+function inventoryReady() {
+  return (
+    !!serial?.gateway &&
+    !bench.busy &&
+    !scanUntil &&
+    !bench.check(config(), true) &&
+    serial.gateway.id <= size &&
+    bench.visible(serial.gateway.id)?.uid === serial.gateway.uid
+  );
+}
+function refreshAddresses() {
+  if (!$('dialog').open || !$('deviceRows')) return;
+  const gateway = serial?.gateway?.id ?? 1;
+  const valid = inventoryReady();
+  $('getInventory').disabled = !valid;
+  set(
+    'addressHint',
+    sim
+      ? 'Sanal ağ · UID değerleri örnektir. Gerçek kart listesi için seri porta bağlanın.'
+      : valid
+        ? 'Tüm kartlar görüldü. UID listesini yerel envanter olarak indirebilirsiniz.'
+        : bench.conflict || 'UID kaydı için geçidi bağlayın ve tüm adresleri doğrulayın.',
+  );
+  for (const id of bench.ids) {
+    const n = bench.visible(id);
+    const row = $('dev' + id);
+    if (!row) return;
+    const values = [
+      addr(id),
+      id === gateway ? 'Geçit' : 'Düğüm',
+      statusId(id),
+      n ? ROUTES[n.route].split(' · ')[0] : '—',
+      n ? n.uid.match(/.{8}/g).join(' ') : '—',
+      n ? ERRORS[n.error] || STATES[n.state] : 'Yok',
+    ];
+    values.forEach((v, k) => {
+      if (row.cells[k].textContent !== v) row.cells[k].textContent = v;
+    });
+    row.className = healthy(n) ? '' : 'bad';
+  }
+}
+$('addressBook').onclick = () => {
+  modal(
+    'Düğüm adresleri',
+    '<p id="addressHint"></p><div class="scroll roster"><table><thead><tr>' +
+      '<th>Adres</th><th>Rol</th><th>Durum ID</th><th>Kanal</th><th>STM32 UID · 96 bit</th><th>Durum</th>' +
+      '</tr></thead><tbody id="deviceRows"></tbody></table></div>' +
+      '<div class="row"><span class="small">Yönetim · 0x060</span><button class="btn right" id="getInventory" disabled>UID listesini indir</button></div>',
+  );
+  for (const id of bench.ids) {
+    const tr = $('deviceRows').insertRow();
+    tr.id = 'dev' + id;
+    for (let i = 0; i < 6; i++) tr.insertCell();
+  }
+  $('getInventory').onclick = () => {
+    if (!inventoryReady()) return;
+    const lines = ['id,uid,route,gateway'];
+    for (const id of bench.ids) {
+      const n = bench.visible(id);
+      lines.push([id, n.uid, n.route, Number(id === serial.gateway.id)].join(','));
+    }
+    downloadText(lines.join('\r\n') + '\r\n', 'inventory.csv');
+  };
+  refreshAddresses();
+};
+
 function nodeInfo(id) {
   const n = bench.visible(id),
     down = offline.has(id);
@@ -705,6 +826,8 @@ function nodeInfo(id) {
     'Düğüm ' + pad(id),
     (n
       ? details([
+          ['Rol', id === (serial?.gateway?.id ?? 1) ? 'Ağ geçidi' : 'Düğüm'],
+          ['Durum kimliği', statusId(id)],
           ['Durum', ERRORS[n.error] || STATES[n.state]],
           ['Profil', ROUTES[n.route]],
           ['Veri hızı', n.rate + ' Mbit/s'],
@@ -782,7 +905,7 @@ $('lab').onclick = () => {
       '"></label>' +
       (sim
         ? '<label>Paket kaybı<select id="drops"></select></label><p>Sanal ağ ayarları uygulandığında tüm düğümler yeniden başlatılır. Fiziksel hat gecikmesi ve parazit modellenmez.</p>'
-        : '<p>Tek bir ağ geçidi ve 1’den başlayarak ardışık adresler beklenir. Seri port sürücüsü ve fiziksel profil kartta hazırlanmış olmalı.</p>') +
+        : '<p>Adresler N01’den başlayarak artar. Hazır HEX paketinde geçit N01’dir. UART4 profili karttan okunur. Anahtar ve yazılım profilleri aynı olmalıdır.</p>') +
       '<button class="primary" id="applyLab">Uygula</button><button class="btn" id="resetNet">' +
       (abortedLink ? 'Simülasyona dön' : 'Ağı sıfırla') +
       '</button>',
@@ -822,10 +945,12 @@ $('lab').onclick = () => {
       offline.clear();
       setupSim();
     } else {
+      if (!serial?.gateway) return;
       issueCommand(OP.RESET);
       bench.clear();
       bench.phase = 'idle';
       log('Tüm düğümlere sıfırlama komutu gönderildi.', 'warn');
+      scan();
     }
   };
 };
@@ -837,7 +962,7 @@ $('help').onclick = () =>
       '<p><strong>3 · Özel veri</strong><br>Özel HEX deseninde baytları 01 AF 0C gibi girin. Boyutla eşleşmeyen veri gönderilmez. Bit grafiği yükün mantıksal önizlemesidir. Fiziksel sinyal veya bit doldurma gösterilmez.</p>' +
       '<p><strong>4 · Mesaj izleme</strong><br>Bir satıra tıklayarak tüm baytları açın. Görüntüyü dondurmak trafiği durdurmaz. Tampon en son 5.000 kaydı saklar. Test verisi ve Kayıplar filtreleri son testi gösterir. Seri bağlantıda yalnızca geçit komut ve durum kayıtları vardır.</p>' +
       '<p><strong>5 · Testi çalıştırın</strong><br>Tüm kartlar onay verince veri akışı başlar. Sekmeyi ön planda tutun. Sonuçları Test geçmişi bölümünden CSV olarak indirin.</p>' +
-      '<p><strong>Fiziksel bağlantı</strong><br>Seri port 115200 8N1 ağ geçidi bekler. UART/USB sürücüsü ayrıca bağlanmalıdır. SPI profilleri şu an sadece simülasyonda kullanılabilir. Panel donanım anahtarını değiştirmez.</p>',
+      '<p><strong>Fiziksel bağlantı</strong><br>N01 üzerinde UART4, 115200 8N1. PC10 (TX) → adaptör RX, PC11 (RX) ← adaptör TX ve ortak GND. Yalnızca 3,3 V mantık kullanın. MCP2518FD MISO hattı yüksek empedansta veya ayrılmış olmalıdır. SPI profilleri şu an sadece simülasyonda kullanılabilir. Panel donanım anahtarını değiştirmez.</p>',
   );
 
 function graph() {
@@ -942,8 +1067,16 @@ function paint() {
     s = bench.sample,
     r = bench.result;
   const wired = !!serial;
+  const probing = wired && !serial.gateway;
+  $('route').disabled = !sim;
   $('lab').className = wired ? 'wired' : '';
-  $('lab').querySelector('span').textContent = sim ? 'Simülasyon' : wired ? 'Seri port' : 'Bağlantı yok';
+  $('lab').querySelector('span').textContent = sim
+    ? 'Simülasyon'
+    : probing
+      ? 'Sorgulanıyor'
+      : wired
+        ? 'Geçit ' + addr(serial.gateway.id)
+        : 'Bağlantı yok';
   $('lab').querySelector('i').innerHTML = icon(sim ? 'flask' : 'plug');
   $('port').querySelector('span').textContent = wired ? 'Bağlantıyı kes' : 'Seri porta bağlan';
   $('port').title = $('port').textContent;
@@ -953,7 +1086,9 @@ function paint() {
     sim
       ? 'Sanal ağ · Fiziksel ölçüm yapılmıyor' + (dropEvery ? ' · Kayıp 1/' + dropEvery : '')
       : wired
-        ? 'Seri port · 115200 bit/s · 8N1'
+        ? probing
+          ? 'UART4 geçidi aranıyor…'
+          : 'UART4 · ' + addr(serial.gateway.id) + ' · 115200 bit/s · 8N1'
         : 'Seri port kapalı',
   );
   $('lab').disabled =
@@ -962,7 +1097,9 @@ function paint() {
     $('fields').disabled =
       busy || connecting;
   $('past').disabled = busy;
-  $('scan').disabled = busy || abortedLink || connecting || !!scanUntil;
+  $('lab').disabled = busy || connecting || probing;
+  $('defaults').disabled = busy || connecting || probing;
+  $('scan').disabled = busy || abortedLink || connecting || probing || !!scanUntil;
   $('fast').disabled = c.route % 2 === 0;
   show('rateNote', $('fast').disabled);
   const count = bench.ids.filter((i) => healthy(bench.visible(i))).length;
@@ -1036,11 +1173,13 @@ function paint() {
     set(k, val);
     $(k).className = (val.length > 7 ? 'compact ' : '') + (k === 'loss' && r?.lost ? 'bad' : '');
   }
-  const problems = abortedLink
-    ? 'Ağ geçidi bağlı değil. Yeniden bağlanın veya ağ ayarlarından simülasyona dönün.'
-    : !sim && c.route > 2
-      ? 'MCP2518FD kart sürücüsü bekleniyor.'
-      : validate(c, size) || bench.check(c, true);
+  const problems = probing
+    ? 'UART4 yanıtı bekleniyor.'
+    : abortedLink
+      ? 'Ağ geçidi bağlı değil. Yeniden bağlanın veya ağ ayarlarından simülasyona dönün.'
+      : !sim && c.route !== serial?.gateway?.route
+        ? 'Profil ağ geçidiyle eşleşmiyor.'
+        : validate(c, size) || bench.check(c, true);
   const alert = busy ? bench.issue : r?.issue || (!scanUntil ? problems : '');
   show('alert', !!alert);
   set('alert', alert || '');
@@ -1054,6 +1193,7 @@ function paint() {
   $('stop').disabled = !busy || bench.phase === 'stopping';
   drawMonitor();
   $('export').disabled = !r;
+  refreshAddresses();
   graph();
 }
 

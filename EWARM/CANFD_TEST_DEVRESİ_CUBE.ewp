@@ -1093,6 +1093,9 @@
           <name>$PROJ_DIR$/../Core/Src/bench_board.c</name>
         </file>
         <file>
+          <name>$PROJ_DIR$/../Core/Src/bench_uart.c</name>
+        </file>
+        <file>
           <name>$PROJ_DIR$/../Core/Src/stm32h7xx_it.c</name>
         </file>
         <file>
