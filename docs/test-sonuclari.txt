@@ -1,0 +1,43 @@
+CAN FD Lab 3.0  /  caf19f8
+
+PASS node: 75 payload configurations, CRC-32, replay, 200 message-loss cases, 1,000,000 frames
+PASS bridge: framing, resynchronization, local stop and custom payload
+PASS 40 nodes, 100000 frames, loss, gateway timeout, health, route guards
+PASS coordinator: rates, all-ready, stop, reset, fault latching, serial delays, stale data, custom payload
+PASS 195 sessions, every network size 2..40 at 115200 8N1, modeled UART queue peaks [bytes] PC->board 415, board->PC 209
+Ran 4 tests in 0.753s
+PASS node: 75 payload configurations, CRC-32, replay, 200 message-loss cases, 1,000,000 frames
+PASS bridge: framing, resynchronization, local stop and custom payload
+Ran 19 tests in 0.619s
+Peak observed stack writes: 528 bytes
+PASS all 80 Intel HEX reset vectors to first poll, FPU, RAM, profiles and gateway selection
+PASS FDCAN1 2 Mbit/s N01 -> N02, 3 x 64 bytes, 2 READY + STOPPED
+PASS FDCAN1 2 Mbit/s N02 -> N01, 3 x 64 bytes, 2 READY + STOPPED
+PASS FDCAN1 5 Mbit/s N01 -> N02, 3 x 64 bytes, 2 READY + STOPPED
+PASS FDCAN1 5 Mbit/s N02 -> N01, 3 x 64 bytes, 2 READY + STOPPED
+PASS FDCAN1 8 Mbit/s N01 -> N02, 3 x 64 bytes, 2 READY + STOPPED
+PASS FDCAN1 8 Mbit/s N02 -> N01, 3 x 64 bytes, 2 READY + STOPPED
+PASS FDCAN2 2 Mbit/s N01 -> N02, 3 x 64 bytes, 2 READY + STOPPED
+PASS FDCAN2 2 Mbit/s N02 -> N01, 3 x 64 bytes, 2 READY + STOPPED
+PASS FDCAN2 5 Mbit/s N01 -> N02, 3 x 64 bytes, 2 READY + STOPPED
+PASS FDCAN2 5 Mbit/s N02 -> N01, 3 x 64 bytes, 2 READY + STOPPED
+PASS FDCAN1 2 Mbit/s N01 -> N40, 3 x 64 bytes, 40 READY + STOPPED
+PASS FDCAN1 2 Mbit/s N40 -> N01, 3 x 64 bytes, 40 READY + STOPPED
+PASS FDCAN1 2 Mbit/s N17 -> N32, 3 x 64 bytes, 40 READY + STOPPED
+PASS FDCAN1 5 Mbit/s N01 -> N40, 3 x 64 bytes, 40 READY + STOPPED
+PASS FDCAN1 5 Mbit/s N40 -> N01, 3 x 64 bytes, 40 READY + STOPPED
+PASS FDCAN1 5 Mbit/s N17 -> N32, 3 x 64 bytes, 40 READY + STOPPED
+PASS FDCAN1 8 Mbit/s N01 -> N40, 3 x 64 bytes, 40 READY + STOPPED
+PASS FDCAN1 8 Mbit/s N40 -> N01, 3 x 64 bytes, 40 READY + STOPPED
+PASS FDCAN1 8 Mbit/s N17 -> N32, 3 x 64 bytes, 40 READY + STOPPED
+PASS FDCAN2 2 Mbit/s N01 -> N40, 3 x 64 bytes, 40 READY + STOPPED
+PASS FDCAN2 2 Mbit/s N40 -> N01, 3 x 64 bytes, 40 READY + STOPPED
+PASS FDCAN2 2 Mbit/s N17 -> N32, 3 x 64 bytes, 40 READY + STOPPED
+PASS FDCAN2 5 Mbit/s N01 -> N40, 3 x 64 bytes, 40 READY + STOPPED
+PASS FDCAN2 5 Mbit/s N40 -> N01, 3 x 64 bytes, 40 READY + STOPPED
+PASS FDCAN2 5 Mbit/s N17 -> N32, 3 x 64 bytes, 40 READY + STOPPED
+PASS FDCAN1: 4680 sessions, all 1560 directed pairs at 2/5/8 Mbit/s
+PASS FDCAN2: 3120 sessions, all 1560 directed pairs at 2/5 Mbit/s
+PASS bundled panel: selection, reports, recovery, stop, loss, viewports, simulated serial disconnect
+PASS random pair, manual HEX, trace bytes, exports, rescan and Bus-Off indicators
+PASS wrong UART4 nonce with valid status stream: controls locked, no CAN commands
