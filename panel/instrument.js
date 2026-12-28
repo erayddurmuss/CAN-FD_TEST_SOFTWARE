@@ -63,15 +63,15 @@ class Monitor {
     if (!this.snapshot) this.dirty = true;
   }
   // Only board management data is available over the serial link.
-  serial(line, us) {
-    if (!['S', 'C'].includes(line[0])) return;
-    const rx = line[0] === 'S';
+  serial(line, us, route) {
+    if (!'SCTD'.includes(line[0])) return;
+    const rx = 'ST'.includes(line[0]);
     if (rx && !statusLine(line)) return;
     const src = rx ? parseInt(line.slice(1, 3), 16) : 0;
     const data = Uint8Array.from(line.slice(rx ? 3 : 1, rx ? 99 : 41).match(/../g), (b) =>
       parseInt(b, 16),
     );
-    this.add({ us, src, dst: 0, id: rx ? 0x100 + src : 0x60, brs: false, data, host: true });
+    this.add({ us, src, dst: 0, id: rx ? 0x100 + src : 0x60, brs: false, data, host: true, route });
   }
   latest() {
     if (this.snapshot) return this.snapshot;
@@ -89,6 +89,7 @@ class Monitor {
       if ((key === 'data' || key === 'dropped') && f.seq < start) return false;
       if (key !== 'all' && f.key !== key && !(key === 'data' && f.brs)) return false;
       if (!query) return true;
+      if (/^FDCAN[12]$/.test(query)) return 'FDCAN' + f.route === query;
       return query.startsWith('N')
         ? [f.src, f.dst].some((i) => i && addr(i).includes(query))
         : frameId(f).includes(query);
@@ -123,6 +124,7 @@ function frameValues(f) {
     f.brs ? 'Açık' : 'Kapalı',
     LENGTHS.indexOf(f.data.length) + 1,
     f.data.length,
+    f.route ? ROUTES[f.route].split(' · ')[0] : '—',
     Array.from(f.data, hex).join(' '),
   ];
 }
@@ -132,6 +134,7 @@ function inspectFrame(f) {
   const info = [
     ['Zaman', v[0] + ' s'],
     [f.host ? 'Protokol ID' : 'CAN ID', '0x' + v[1]],
+    ['Kanal', v[8]],
     ['Yön', v[3] + ' → ' + v[4]],
     ['Biçim', 'CAN FD · 29 bit · BRS ' + v[5]],
     ['DLC / Boyut', v[6] + ' / ' + v[7] + ' bayt'],
@@ -155,7 +158,7 @@ function inspectFrame(f) {
           : 'Sanal hat kaydı. Gönderim kaydı tek başına teslim onayı sayılmaz.') +
       '</p>',
   );
-  $('copyFrame').onclick = () => copyText(v[8]);
+  $('copyFrame').onclick = () => copyText(v[9]);
 }
 function showEvents(events) {
   $('events').setAttribute('aria-pressed', events);
@@ -217,7 +220,7 @@ function drawMonitor(force = false) {
     if (!row) {
       row = body.insertRow();
       row.tabIndex = 0;
-      for (let k = 0; k < 9; k++) row.insertCell();
+      for (let k = 0; k < 10; k++) row.insertCell();
       row.onpointerdown = () => {
         row.picked = row.frame;
       };

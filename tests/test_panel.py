@@ -17,6 +17,8 @@ def exercise(page):
     log = []
     page.on("pageerror", lambda exc: log.append(str(exc)))
     element = lambda name: page.locator('#' + name)
+    expect(element('online')).to_have_text('FDCAN1 40/40 · FDCAN2 40/40')
+    element('route').select_option('1')
     expect(element('online')).to_have_text('40 / 40 aktif')
     element('node13').click()
     element('pickSrc').click()
@@ -28,23 +30,24 @@ def exercise(page):
     element('pattern').select_option('3')
     element('start').click()
     expect(element('phase')).to_have_text('Tamamlandı')
-    expect(element('tx')).to_have_text('100')
-    expect(element('rx')).to_have_text('100')
-    expect(element('loss')).to_have_text('0')
+    expect(element('tx1')).to_have_text('100')
+    expect(element('rx1')).to_have_text('100')
+    expect(element('loss1')).to_have_text('0')
     with page.expect_download() as pending:
         element('export').click()
     with open(pending.value.path(), encoding='utf-8-sig') as fd:
         row = list(csv.DictReader(fd, delimiter=';'))[0]
     assert [row[k] for k in ('Mod','Kaynak','Hedef','Bayt','Kayıp')] == ['Simülasyon','13','3','48','0']
     element('route').select_option('2')
-    expect(element('fast')).to_be_disabled()
-    expect(page.locator('[name="rate"][value="5"]')).to_be_checked()
+    expect(element('rates1')).to_be_hidden()
+    expect(page.locator('[name="rate2"]')).to_have_count(2)
+    page.locator('[name="rate2"][value="5"]').click(force=True)
     element('lab').click()
     element('drops').select_option('10')
     element('applyLab').click()
     element('start').click()
     expect(element('phase')).to_have_text('Kayıplı')
-    expect(element('loss')).to_have_text('10')
+    expect(element('loss2')).to_have_text('10')
     element('past').click()
     expect(page.locator('#historyRows tr')).to_have_count(2)
     element('home').click()
@@ -97,12 +100,10 @@ def exercise(page):
     expect(element('traceMode')).to_contain_text('Geçit mesajları')
     expect(page.locator('.trace th').nth(1)).to_have_text('Protokol ID')
     expect(element('route')).to_have_value('2')
-    expect(element('route')).to_be_enabled()
     # This gateway has single-channel firmware and stays on its connector.
-    element('route').select_option('1')
-    expect(element('route')).to_have_value('2')
-    expect(page.locator('#log')).to_contain_text('FDCAN1-2')
-    expect(element('fast')).to_be_disabled()
+    for other in '0134':
+        expect(page.locator(f'#route option[value="{other}"]')).to_be_disabled()
+    expect(element('rates1')).to_be_hidden()
     expect(element('start')).to_be_enabled()
     assert page.evaluate("writes[0][0]==='Q' && writes[1].startsWith('C01')")
     element('addressBook').click()
@@ -123,7 +124,7 @@ def exercise(page):
     element('count').fill('12')
     element('start').click()
     expect(element('phase')).to_have_text('Tamamlandı')
-    expect(element('rx')).to_have_text('12')
+    expect(element('rx2')).to_have_text('12')
     element('filter').select_option('control')
     expect(page.locator('#traceRows tr').filter(has_text='Özel HEX')).to_have_count(8)
     expect(page.locator('#filter option[value="data"]')).to_be_disabled()
@@ -141,6 +142,86 @@ def exercise(page):
     print('PASS bundled panel: selection, reports, recovery, stop, loss, viewports, simulated serial disconnect')
 
 
+def check_both(page):
+    """Two buses in one test, and a bus without cables next to a good one."""
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    element = lambda name: page.locator('#' + name)
+    expect(element('online')).to_have_text('FDCAN1 40/40 · FDCAN2 40/40')
+    page.locator('[name="rate"][value="8"]').click(force=True)
+    page.locator('[name="rate2"][value="5"]').click(force=True)
+    element('src').select_option('7')
+    element('dst').select_option('21')
+    element('len').select_option('24')
+    element('count').fill('150')
+    element('start').click()
+    expect(element('phase')).to_have_text('Tamamlandı')
+    for route in '12':
+        for name, value in [('phase', 'Tamamlandı'), ('tx', '150'), ('rx', '150'), ('loss', '0'), ('busOff', 'Hayır')]:
+            expect(element(name + route)).to_have_text(value)
+        element('query').fill('FDCAN' + route)
+        expect(element('traceCount')).to_have_text('1–50 / 150')
+    element('query').fill('')
+    expect(element('traceCount')).to_have_text('1–50 / 300')
+    with page.expect_download() as pending:
+        element('export').click()
+    with open(pending.value.path(), encoding='utf-8-sig') as fd:
+        rows = list(csv.DictReader(fd, delimiter=';'))
+    assert [(r['Kanal'][:6], r['Veri Mbit/s'], r['Bayt'], r['Geçerli RX']) for r in rows] == [
+        ('FDCAN1', '8', '24', '150'), ('FDCAN2', '5', '24', '150')]
+    # A cable that is missing from the start.
+    for broken, good in ('21', '12'):
+        element('lab').click()
+        element('broken').select_option(broken)
+        element('applyLab').click()
+        expect(element('online')).to_contain_text(f'FDCAN{broken} 1/40')
+        expect(element('alert')).to_contain_text(f'FDCAN{broken} · N02 yanıt vermiyor')
+        expect(element('alert')).to_contain_text('yalnızca hazır olan kanal')
+        element('start').click()
+        expect(element('phase')).to_have_text('Kısmen tamamlandı')
+        expect(element('rx' + good)).to_have_text('150')
+        expect(element('phase' + broken)).to_have_text('Başlatılmadı')
+        expect(element('tx' + broken)).to_have_text('0')
+    element('lab').click()
+    element('broken').select_option('0')
+    element('applyLab').click()
+    expect(element('online')).to_have_text('FDCAN1 40/40 · FDCAN2 40/40')
+    # Bus-Off of one bus in the middle of the test.
+    element('count').fill('3000')
+    element('start').click()
+    expect(element('phase2')).to_have_text('Çalışıyor')
+    page.evaluate('lanes[1].sim.errors(7,255,0,true)')
+    expect(element('phase2')).to_have_text('Doğrulanamadı')
+    expect(element('busOff2')).to_have_text('Evet')
+    expect(element('phase1')).to_have_text('Çalışıyor')
+    expect(element('phase1')).to_have_text('Tamamlandı')
+    expect(element('rx1')).to_have_text('3.000')
+    expect(element('alert')).to_contain_text('FDCAN2 · N07')
+    page.evaluate('lanes[1].sim.errors(7,0,0,false)')
+    element('scan').click()
+    expect(element('start')).to_be_enabled()
+    element('count').fill('100000')
+    element('start').click()
+    expect(element('phase')).to_have_text('Çalışıyor')
+    element('stop').click()
+    expect(element('phase')).to_have_text('Durduruldu')
+    # Bad settings lock both. No bus can run without a source.
+    element('count').fill('10')
+    element('pattern').select_option('4')
+    element('payload').fill('ZZ')
+    expect(element('start')).to_be_disabled()
+    element('payload').fill(' '.join(['5A'] * 24))
+    expect(element('start')).to_be_enabled()
+    element('node1').click()
+    expect(element('modalBody')).to_contain_text('FDCAN2 · TCAN3413')
+    element('close').click()
+    for width in [360, 390, 768, 900, 1100, 1366, 1920]:
+        page.set_viewport_size({'width': width, 'height': 864})
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
+    assert not errors, errors
+    print('PASS both buses in one test, missing cable and Bus-Off stay on their own bus')
+
+
 def check_stlink(page):
     # A strict probe model in front of a mailbox served by the C network.
     errors = []
@@ -152,29 +233,35 @@ def check_stlink(page):
       const get=(a)=>v.getUint32(a,true), put=(a,x)=>v.setUint32(a,x>>>0,true);
       const enc=new TextEncoder();
       let session=0, upPut=0, take=0, traces=0, text='';
-      const board=window.board={gateway:1,state:1,magic:0x4c444643,frozen:false};
+      // route 0 is the image for both connectors, 1 or 2 a single one.
+      const board=window.board={gateway:1,state:1,magic:0x4c444643,frozen:false,route:0};
+      const seal=body=>body+crc(body)+String.fromCharCode(10);
       const reply=line=>{ if(!session) return;
-        for(const b of enc.encode(line)) mem[0x480+upPut++%16384]=b; put(20,upPut); };
-      let peer, route=0;
-      const plug=r=>{ route=r; peer=new BenchSim(reply,r); peer.onFrame=f=>{ if(!session||f.dropped) return;
-        const at=0x4480+(traces++%512)*76; put(at,f.us); put(at+4,f.id);
-        put(at+8,f.data.length|(f.brs?256:0)|(f.src===1||f.id===0x60?512:0));
-        mem.fill(0,at+12,at+76); mem.set(f.data,at+12); put(28,traces); }; };
-      plug(1);
+        for(const b of enc.encode(line)) mem[0x480+upPut++%32768]=b; put(20,upPut); };
+      const peers={};
+      for(const r of [1,2]) { peers[r]=new BenchSim(line=>{
+          if(board.route&&board.route!==r) return;
+          if(line[0]==='G') line=seal(line.slice(0,11)+'0'+board.route+line.slice(13,39));
+          else if(!board.route&&r===2) line=seal('T'+line.slice(1,99));
+          reply(line); },r);
+        peers[r].onFrame=f=>{ if(!session||f.dropped||(board.route&&board.route!==r)) return;
+          const at=0x8480+(traces++%256)*76; put(at,f.us); put(at+4,f.id);
+          put(at+8,f.data.length|(f.brs?256:0)|(f.src===1||f.id===0x60?512:0)|(r===2?1024:0));
+          mem.fill(0,at+12,at+76); mem.set(f.data,at+12); put(28,traces); }; }
       let seen=0;
       const service=()=>{
-        put(0,board.magic); put(4,1); put(8,(board.gateway?1:5)|256|(board.gateway<<16));
+        put(0,board.magic); put(4,2); put(8,(board.gateway?1:5)|(board.route<<8)|(board.gateway<<16));
         put(12,board.state); if(!board.frozen) put(32,get(32)+1);
         const open=get(64);
         if(open!==seen){ seen=open; session=open; upPut=take=traces=0; put(20,0); put(24,0); put(28,0); put(16,session); }
         while(session&&take<get(72)){ const b=mem[0x80+take++%1024]; if(b) text+=String.fromCharCode(b);
-          if(b===10){ const r=+text.slice(13,15);
-            if(text.startsWith('C01')&&r&&r!==route) plug(r);
-            peer.send(text); text=''; } }
+          if(b===10){ if(text[0]==='D') peers[2].send(seal('C'+text.slice(1,41)));
+            else peers[board.route||1].send(text);
+            text=''; } }
         put(24,take);
       };
-      setInterval(()=>{ if(!board.frozen) peer.step(10); service(); },10);
-      board.usb=()=>board.device=new FakeStlink({reachable:()=>!board.off, waitEvery:11,
+      setInterval(()=>{ if(!board.frozen) for(const r of [1,2]) peers[r].step(10); service(); },10);
+      board.usb=()=>board.device=new FakeStlink({stuck:board.stuck&&!(board.stuck=false),reachable:()=>!board.off, waitEvery:11,
         read:async(a,n)=>{service(); return mem.slice(a-0x38000000,a-0x38000000+n);},
         write:async(a,b)=>{mem.set(b,a-0x38000000);}});
       Object.defineProperty(navigator,'usb',{value:{requestDevice:async({filters})=>{
@@ -192,6 +279,20 @@ def check_stlink(page):
 
     refused('board.off=true', 'SWD ile ulaşılamadı', 'board.off=false')
     refused('board.busy=true', 'STM32CubeProgrammer', 'board.busy=false')
+    if 'Linux' in page.evaluate('navigator.userAgent'):
+        page.evaluate('board.busy=true')
+        element('swd').click()
+        rule = (ROOT / 'linux/70-stlink.rules').read_text().splitlines()[-1]
+        expect(element('udev')).to_contain_text(rule)
+        element('close').click()
+        page.evaluate('board.busy=false')
+    # A program that died during a transfer left the probe waiting.
+    page.evaluate('board.stuck=true')
+    element('swd').click()
+    expect(element('footerMode')).to_contain_text('ST-LINK · N01')
+    element('port').click()
+    element('lab').click()
+    element('resetNet').click()
     refused('board.gateway=0', 'N05 kartına bağlı', 'board.gateway=1')
     refused('board.magic=0', 'Güncel N01.hex', 'board.magic=0x4c444643')
     refused('board.state=5', 'Bus-Off', 'board.state=1')
@@ -200,36 +301,35 @@ def check_stlink(page):
     expect(element('lab')).to_contain_text('Simülasyon')
     element('swd').click()
     expect(element('footerMode')).to_contain_text('ST-LINK · N01 · V2J37 · SWD')
-    expect(element('online')).to_have_text('40 / 40 aktif')
+    expect(element('route')).to_have_value('0')
+    expect(element('online')).to_have_text('FDCAN1 40/40 · FDCAN2 40/40')
     expect(element('swd')).to_be_hidden()
     expect(page.locator('.trace th').nth(1)).to_have_text('CAN ID [hex]')
     expect(element('traceMode')).to_contain_text('Gerçek CAN hattı')
-    for src, dst, rate in [('1', '3', '2'), ('3', '5', '8')]:
+    for src, dst, rate, rate2 in [('1', '3', '2', '5'), ('3', '5', '8', '2')]:
         element('src').select_option(src)
         element('dst').select_option(dst)
         page.locator(f'[name="rate"][value="{rate}"]').click(force=True)
+        page.locator(f'[name="rate2"][value="{rate2}"]').click(force=True)
         element('count').fill('30')
         element('interval').fill('2000')
         element('start').click()
         expect(element('phase')).to_have_text('Tamamlandı', timeout=9000)
-        expect(element('rx')).to_have_text('30')
-        expect(element('loss')).to_have_text('0')
+        for route in '12':
+            expect(element('rx' + route)).to_have_text('30')
+            expect(element('loss' + route)).to_have_text('0')
         element('filter').select_option('data')
-        expect(element('traceCount')).to_have_text('1–30 / 30')
+        expect(element('traceCount')).to_have_text('1–50 / 60')
         row = page.locator('#traceRows tr').first
         expect(row).to_contain_text('N0' + src)
         expect(row).to_contain_text('N0' + dst)
-    # Dual-channel firmware follows the panel to the other connector and back.
-    for route, fast in [('2', False), ('1', True)]:
+    # The same boards with one bus at a time.
+    for route in '21':
         element('route').select_option(route)
-        expect(element('start')).to_be_disabled()
         expect(element('online')).to_have_text('40 / 40 aktif')
-        expect(element('start')).to_be_enabled()
-        expect(element('route')).to_have_value(route)
-        (expect(element('fast')).to_be_enabled if fast else expect(element('fast')).to_be_disabled)()
         element('start').click()
         expect(element('phase')).to_have_text('Tamamlandı', timeout=9000)
-        expect(element('rx')).to_have_text('30')
+        expect(element('rx' + route)).to_have_text('30')
     row.click()
     expect(element('modalBody')).to_contain_text('gerçek CAN hattında')
     element('close').click()
@@ -238,8 +338,19 @@ def check_stlink(page):
     element('home').click()
     element('port').click()
     expect(element('footerMode')).to_contain_text('Seri port kapalı')
+    # A board with single-channel firmware offers only its own bus.
+    page.evaluate('board.route=2')
     element('swd').click()
+    expect(element('route')).to_have_value('2')
     expect(element('online')).to_have_text('40 / 40 aktif')
+    expect(page.locator('#route option[value="0"]')).to_be_disabled()
+    element('start').click()
+    expect(element('phase')).to_have_text('Tamamlandı', timeout=9000)
+    element('port').click()
+    expect(element('footerMode')).to_contain_text('Seri port kapalı')
+    page.evaluate('board.route=0')
+    element('swd').click()
+    expect(element('online')).to_have_text('FDCAN1 40/40 · FDCAN2 40/40')
     element('count').fill('5000')
     element('start').click()
     expect(element('phase')).to_have_text('Çalışıyor')
@@ -293,6 +404,7 @@ def check_instruments(page):
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     element = lambda name: page.locator('#' + name)
+    element('route').select_option('1')
     expect(element('start')).to_be_enabled()
     element('addressBook').click()
     expect(element('getInventory')).to_be_disabled()
@@ -316,7 +428,7 @@ def check_instruments(page):
     element('start').click()
     expect(element('packets')).to_have_attribute('aria-pressed', 'true')
     expect(element('phase')).to_have_text('Tamamlandı')
-    expect(element('rx')).to_have_text('68')
+    expect(element('rx1')).to_have_text('68')
     expect(element('traceMode')).to_contain_text('Test sonu')
     expect(element('traceCount')).to_have_text('1–50 / 68')
     element('next').click()
@@ -324,7 +436,7 @@ def check_instruments(page):
     element('previous').click()
     element('query').fill('N' + src.zfill(2))
     first = page.locator('#traceRows tr').first
-    expect(first.locator('td').nth(8)).to_have_text(expected)
+    expect(first.locator('td').nth(9)).to_have_text(expected)
     first.click()
     expect(element('modalBody').locator('pre')).to_have_text(expected)
     element('close').click()
@@ -359,7 +471,7 @@ def check_instruments(page):
     element('node1').click()
     element('toggleNode').click()
     expect(element('online')).to_have_text('40 / 40 aktif')
-    page.evaluate('sim.errors(8,255,0,true)')
+    page.evaluate('lanes[0].sim.errors(8,255,0,true)')
     expect(element('online')).to_have_text('39 / 40 aktif')
     expect(element('start')).to_be_disabled()
     expect(element('alert')).to_contain_text('N08 · Bus-off')
@@ -368,6 +480,9 @@ def check_instruments(page):
 
 
 if __name__ == '__main__':
+    # Name one or more of these to run only them.
+    checks = {'single': exercise, 'instruments': check_instruments, 'unverified': check_unverified_port,
+              'stlink': check_stlink, 'both': check_both}
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         app = Path(tmp) / 'panel.html'
         subprocess.run([sys.executable, ROOT / 'tools/bundle.py', app], check=True)
@@ -375,21 +490,13 @@ if __name__ == '__main__':
         threading.Thread(target=server.serve_forever,daemon=True).start()
         browser = pw.chromium.launch(executable_path=shutil.which('chromium'))
         try:
-            page = browser.new_page()
-            page.set_default_timeout(6000)
-            page.goto(f'http://127.0.0.1:{server.server_port}/panel.html')
-            exercise(page)
-            another = browser.new_page(viewport={'width':1440,'height':920})
-            another.set_default_timeout(6000)
-            another.goto(page.url)
-            check_instruments(another)
-            invalid = browser.new_page()
-            invalid.goto(page.url)
-            check_unverified_port(invalid)
-            probe = browser.new_page()
-            probe.set_default_timeout(6000)
-            probe.goto(page.url)
-            check_stlink(probe)
+            for name, check in checks.items():
+                if len(sys.argv) > 1 and name not in sys.argv[1:]:
+                    continue
+                page = browser.new_page(viewport={'width':1440,'height':920})
+                page.set_default_timeout(9000)
+                page.goto(f'http://127.0.0.1:{server.server_port}/panel.html')
+                check(page)
             # The released panel is opened from disk. WebUSB must exist there.
             local = browser.new_page()
             local.goto(app.as_uri())

@@ -70,7 +70,7 @@
             <form id="setup">
               <fieldset id="fields">
                 <div class="section">
-                  <label>Donanım profili<select id="route"></select></label>
+                  <label>Kanal<select id="route"></select></label>
                   <div class="pair split">
                     <label
                       ><span><b class="dot tx"></b>Kaynak</span
@@ -95,19 +95,27 @@
                   </button>
                 </div>
                 <div class="section">
-                  <div class="row">
-                    <span id="bitrate">Veri hızı</span><span class="small right">BRS açık</span>
+                  <div class="row" id="rateRow1">
+                    <span id="bitrate1">Veri hızı</span><span class="small right">BRS açık</span>
                   </div>
-                  <div class="segments" role="radiogroup" aria-labelledby="bitrate">
+                  <div class="segments" id="rates1" role="radiogroup" aria-labelledby="bitrate1">
                     <label
                       ><input type="radio" name="rate" value="2" checked /><span>2 Mbit/s</span></label
                     >
                     <label><input type="radio" name="rate" value="5" /><span>5 Mbit/s</span></label>
                     <label
-                      ><input type="radio" name="rate" value="8" id="fast" /><span>8 Mbit/s</span></label
+                      ><input type="radio" name="rate" value="8" /><span>8 Mbit/s</span></label
                     >
                   </div>
-                  <small id="rateNote" hidden>TCAN3413 profilinde 8 Mbit/s kapalı.</small>
+                  <div class="row" id="rateRow2">
+                    <span id="bitrate2">Veri hızı</span><span class="small right">En fazla 5 Mbit/s</span>
+                  </div>
+                  <div class="segments" id="rates2" role="radiogroup" aria-labelledby="bitrate2">
+                    <label
+                      ><input type="radio" name="rate2" value="2" checked /><span>2 Mbit/s</span></label
+                    >
+                    <label><input type="radio" name="rate2" value="5" /><span>5 Mbit/s</span></label>
+                  </div>
                   <div class="pair">
                     <label
                       >Paket sayısı<input
@@ -195,7 +203,10 @@
                 <span class="right mono" id="period"></span>
               </div>
               <div id="rateHead" class="row" hidden>
-                <span>Paket/sn</span><span class="key right"><em class="tx"></em>TX</span
+                <span>Paket/sn</span><span id="views" class="subnav"
+                  ><button id="view1" aria-pressed="true">FDCAN1</button
+                  ><button id="view2" aria-pressed="false">FDCAN2</button></span
+                ><span class="key right"><em class="tx"></em>TX</span
                 ><span class="key"><em class="rx"></em>RX</span>
               </div>
               <div id="plotSpace">
@@ -236,21 +247,46 @@
           </section>
 
           <section id="metrics" class="pane">
-            <div title="Kaynağın kuyruğa kabul ettiği paketler">
-              <span><i data-icon="upRight" class="tx"></i>TX kuyruğu</span><strong id="tx">0</strong>
-            </div>
-            <div title="Hedefin doğruladığı paketler">
-              <span><i data-icon="downLeft" class="rx"></i>Alınan RX</span><strong id="rx">0</strong>
-            </div>
-            <div><span>Kayıp</span><strong id="loss">—</strong></div>
-            <div>
-              <span>Yük hızı <small>Mbit/s</small></span
-              ><strong id="speed">—</strong>
-            </div>
-            <div title="En yüksek örneklenmiş hata sayaçları">
-              <span>TEC / REC</span><strong id="tec">0 / 0</strong>
-            </div>
-            <div><span>Bus-off</span><strong id="busOff">—</strong></div>
+            <table>
+              <thead>
+                <tr>
+                  <th>Kanal</th>
+                  <th>Durum</th>
+                  <th title="Kaynağın kuyruğa kabul ettiği paketler">
+                    <i data-icon="upRight" class="tx"></i>TX kuyruğu
+                  </th>
+                  <th title="Hedefin doğruladığı paketler">
+                    <i data-icon="downLeft" class="rx"></i>Alınan RX
+                  </th>
+                  <th>Kayıp</th>
+                  <th>Yük hızı <small>Mbit/s</small></th>
+                  <th title="En yüksek örneklenmiş hata sayaçları">TEC / REC</th>
+                  <th title="Örneklenen durum mesajlarına göre">Bus-off</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr id="lane1">
+                  <th scope="row">FDCAN1</th>
+                  <td><span id="phase1" class="tag"></span></td>
+                  <td id="tx1"></td>
+                  <td id="rx1"></td>
+                  <td id="loss1"></td>
+                  <td id="speed1"></td>
+                  <td id="tec1"></td>
+                  <td id="busOff1"></td>
+                </tr>
+                <tr id="lane2">
+                  <th scope="row">FDCAN2</th>
+                  <td><span id="phase2" class="tag"></span></td>
+                  <td id="tx2"></td>
+                  <td id="rx2"></td>
+                  <td id="loss2"></td>
+                  <td id="speed2"></td>
+                  <td id="tec2"></td>
+                  <td id="busOff2"></td>
+                </tr>
+              </tbody>
+            </table>
             <button id="detail" class="icon" title="Ölçüm ayrıntıları" aria-label="Ölçüm ayrıntıları">
               <i data-icon="list"></i>
             </button>
@@ -268,8 +304,8 @@
                   ><input
                     id="query"
                     type="search"
-                    aria-label="CAN ID veya düğüm ara"
-                    placeholder="CAN ID veya N01"
+                    aria-label="CAN ID, düğüm veya kanal ara"
+                    placeholder="CAN ID, N01, FDCAN2"
                 /></label>
                 <select id="filter" aria-label="Mesaj filtresi">
                   <option value="all">Tüm mesajlar</option>
@@ -306,6 +342,7 @@
                     <th>BRS</th>
                     <th>DLC</th>
                     <th>Bayt</th>
+                    <th>Kanal</th>
                     <th>Veri [hex]</th>
                   </tr>
                 </thead>
@@ -343,7 +380,7 @@
                 <th>Tarih ve saat</th>
                 <th>Mod</th>
                 <th>Yön</th>
-                <th>Profil</th>
+                <th>Kanal</th>
                 <th>Veri hızı</th>
                 <th>Boyut</th>
                 <th>TX</th>
@@ -361,7 +398,7 @@
     </main>
     <footer>
       <span id="footerMode">Sanal ağ · Fiziksel ölçüm yapılmıyor</span><span id="channel"></span
-      ><span class="right">CAN FD · 29 bit</span><span>Nominal 500 kbit/s</span><span>v3.2</span>
+      ><span class="right">CAN FD · 29 bit</span><span>Nominal 500 kbit/s</span><span>v3.3</span>
     </footer>
     <dialog id="dialog">
       <div class="pane-title">

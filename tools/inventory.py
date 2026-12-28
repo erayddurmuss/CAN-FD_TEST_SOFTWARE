@@ -37,8 +37,8 @@ def generate(source):
             raise ValueError(f"{line}. satırda ayrılmış UID kullanılamaz")
         if uid in seen or address in entries:
             raise ValueError(f"{line}. satırda yinelenen adres veya UID")
-        if route not in ("1", "2") or gateway not in ("0", "1"):
-            raise ValueError(f"{line}. satırda route 1/2, gateway 0/1 olmalı")
+        if route not in ("0", "1", "2") or gateway not in ("0", "1"):
+            raise ValueError(f"{line}. satırda route 0/1/2, gateway 0/1 olmalı")
 
         seen.add(uid)
         routes.add(route)

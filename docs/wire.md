@@ -19,19 +19,23 @@ G12345678010101010000000000000000000000DE7A
 
 The host retries once after 1 s and closes the port after 3 s without a matching response. No bus command is sent by the panel until a valid response arrives. This is a compatibility check, not an access control mechanism. Only profiles 1 and 2 are accepted. Never connect a second host to the gateway. Use the matching v3 panel and firmware together.
 
-## Two connectors (Lab 3.2)
+## Two buses (Lab 3.3)
 
-Images built with route 0 keep FDCAN1 and FDCAN2 open. One is active at a time and reported as the route in status frames. The host puts the wanted route (1 or 2) in byte 6 of SCAN. The gateway switches before sending the SCAN on that connector. A peer follows when it receives a SCAN on its inactive connector. READY and RUNNING nodes never switch. A switch discards the previous run as RESET does, and keeps the data rate of each controller. Peers send nothing until they hear the gateway after boot. Zero in byte 6 and single-route images keep the current route.
+Images built with route 0 run FDCAN1 and FDCAN2 at the same time as two independent instances of this protocol. The two buses share the address and the UID and nothing else: node state, run, counters, data rate, command queue and recovery exist once per bus. Status frames carry the route of the bus they were sent on. CAN frames are identical to those of the single-route images.
 
-A port error ends a running test with FAULT but does not latch the board. The controller is restarted at most once per second. An idle node does not latch Bus-Off on an open connector.
+On the host link the FDCAN1 bus uses `C` and `S` lines as before. The FDCAN2 bus uses `D` for commands and `T` for status, with the same contents and CRC rules. `G` reports route 0. UART4 at 115200 cannot carry the status of 40 boards twice, so it forwards only the bus addressed last. Use ST-LINK for both.
 
-## ST-LINK mailbox (Lab 3.1)
+The gateway queues up to 8 commands per bus and confirms one per bus at a time without waiting in place. A command that gets no acknowledgement within 20 ms is reported as an I/O fault of that bus only. It never delays the other bus. Peers send nothing on a bus until they hear the gateway there.
 
-The gateway also accepts the same `C`, `Q`, `S` and `G` lines through a RAM block at `0x38000000` (SRAM4), read and written by the debugger while the CPU runs. `Core/Inc/bench_swd.h` defines the layout and `panel/stlink.js` implements the host with WebUSB. Nothing is halted, reset or flashed.
+A port error ends a running test with FAULT on its own bus and does not latch the board. The controller is restarted at most once per second. `bus_off` stays set until a frame gets through again. RESET then clears the fault without a reboot.
 
-The host clears `open`, `up_take` and `down_put`, then writes a fresh nonzero session number to `open` and waits for the same value in `ack`. All positions are byte or record counts modulo 2^32. The host pads commands with NUL bytes to whole words. A board reset, an invalid position or a reply ring left unread for about 2 s with 40 boards clears `ack`. A closed session number is never accepted again. Losing the host stops a test through the missing KEEP, as with UART4. Opening a session releases UART4 and PC10/PC11 until reset.
+## ST-LINK mailbox (version 2, Lab 3.3)
 
-`trace` holds the last 512 CAN frames received or sent by the gateway with TIM2 timestamps. The board overwrites old records without waiting. The host counts and displays skipped records. Trace loss does not affect the test counters. A record marked as sent means that the controller accepted the frame. For commands it also means that transmission was confirmed.
+The gateway also accepts the same `C`, `D` and `Q` lines and sends `S`, `T` and `G` through a RAM block at `0x38000000` (SRAM4), read and written by the debugger while the CPU runs. `Core/Inc/bench_swd.h` defines the layout and `panel/stlink.js` implements the host with WebUSB. Nothing is halted, reset or flashed.
+
+The host clears `open`, `up_take` and `down_put`, then writes a fresh nonzero session number to `open` and waits for the same value in `ack`. All positions are byte or record counts modulo 2^32. The host pads commands with NUL bytes to whole words. A board reset, an invalid position or a reply ring left unread for about 2 s with 40 boards on both buses clears `ack`. A closed session number is never accepted again. Losing the host stops a test through the missing KEEP, as with UART4. Opening a session releases UART4 and PC10/PC11 until reset.
+
+`trace` holds the last 256 CAN frames received or sent by the gateway on either bus, with TIM2 timestamps. Bit 10 of the info word marks FDCAN2. The reply ring has 32,768 bytes. The board overwrites old records without waiting. The host counts and displays skipped records. Trace loss does not affect the test counters. A record marked as sent means that the controller accepted the frame. For commands it also means that transmission was confirmed.
 
 ## Firmware rules
 

@@ -113,8 +113,7 @@ let customText = '',
 const storageKey = 'canfd-lab.results.v1';
 let results = [],
   size = 40,
-  sim,
-  bench,
+  sim = false,
   serial = null,
   connecting = false,
   dropEvery = 0;
@@ -123,6 +122,37 @@ let lastClock = performance.now(),
   scanUntil = 0;
 let lastSearch = 0;
 let linkName = 'Seri port';
+
+// One lane for every CAN bus: its coordinator, counters and result. Both run
+// at the same time and nothing that happens on one bus touches the other.
+let lanes = [],
+  viewed = 1,
+  brokenRoute = 0; // Simulated bus with only N01 connected.
+const BOTH = 0;
+const busName = (route) => ROUTES[route].split(' · ')[0];
+const lane = (route) => lanes.find((l) => l.route === route);
+const used = () => (num('route') === BOTH ? lanes : lanes.filter((l) => l.route === num('route')));
+const shown = () => used().find((l) => l.route === viewed) || used()[0] || lanes[0];
+const busy = () => lanes.some((l) => l.bench.busy);
+const clock = () => lanes[0].bench.now;
+const canPair = () => sim || (serial?.gateway?.route === BOTH && wireTrace());
+function buildLanes(routes, send) {
+  const book = { seen: new Map(), addresses: new Map() };
+  const now = lanes.length && !sim ? clock() : 0;
+  lanes = routes.map((route) => {
+    const l = { route, note: '' };
+    const prefix = routes.length > 1 ? busName(route) + ' · ' : '';
+    l.bench = new Coordinator(
+      (line) => send(l, line),
+      (msg, type) => log(prefix + msg, type),
+      (result) => record(result, l),
+      size,
+      { letter: !sim && routes.length > 1 && route === 2 ? 'D' : 'C', book },
+    );
+    l.bench.now = now;
+    return l;
+  });
+}
 let offline = new Set(),
   abortedLink = false;
 const phaseText = {
@@ -152,12 +182,13 @@ try {
 } catch {
   set('historyInfo', 'Geçmiş bu oturum boyunca tutulacak.');
 }
-function record(r) {
+function record(r, l) {
   // Keep the final frames for review even as idle heartbeats continue.
-  if ((sim || wireTrace()) && !monitor.snapshot) monitor.freeze(true, true);
+  const last = !lanes.some((other) => other !== l && other.bench.busy);
+  if (last && (sim || wireTrace()) && !monitor.snapshot) monitor.freeze(true, true);
   r.mode = sim ? 'Simülasyon' : linkName;
   r.lossEvery = sim ? dropEvery : 0;
-  r.bad = bench.bad;
+  r.bad = l.bench.bad;
   results.unshift(r);
   results.length = Math.min(100, results.length);
   try {
@@ -174,7 +205,7 @@ function csv(rows) {
       'Mod',
       'Oturum',
       'Düğüm sayısı',
-      'Profil',
+      'Kanal',
       'Kaynak',
       'Hedef',
       'Nominal kbit/s',
@@ -286,7 +317,7 @@ function tab(past) {
 }
 $('past').onclick = () => tab(true);
 $('home').onclick = () => tab(false);
-$('export').onclick = () => csv([bench.result]);
+$('export').onclick = () => csv(used().flatMap((l) => l.bench.result || []));
 $('exportAll').onclick = () => csv(results);
 $('clear').onclick = () => {
   if (!$('log').hidden) $('log').replaceChildren();
@@ -350,7 +381,7 @@ $('randomBytes').onclick = () => {
   changeSettings();
 };
 $('shuffle').onclick = () => {
-  const pool = bench.ids.filter((id) => healthy(bench.visible(id)));
+  const pool = readyNodes();
   if (pool.length < 2) return;
   const take = () => pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
   let src = take(),
@@ -385,17 +416,23 @@ $('graph').onpointermove = (e) => {
   hoverX = e.offsetX;
   graph();
 };
+for (const route of [1, 2])
+  $('view' + route).onclick = () => {
+    viewed = route;
+    paint();
+  };
 $('graph').onpointerleave = () => {
   hoverX = null;
   graph();
 };
 
-function config() {
+// Everything but the data rate is common to both buses.
+function config(route = shown()?.route ?? 1) {
   return {
     src: num('src'),
     dst: num('dst'),
-    route: num('route'),
-    rate: Number($('setup').elements.rate.value),
+    route,
+    rate: Number($('setup').elements[route % 2 ? 'rate' : 'rate2'].value),
     count: num('count'),
     interval: num('interval'),
     len: num('len'),
@@ -415,7 +452,7 @@ function grid(count) {
       const b = document.createElement('button');
       b.id = 'node' + id;
       b.className = 'node off';
-      b.innerHTML = '<b class="dot"></b>' + pad(id);
+      b.innerHTML = '<b class="dot"></b>' + pad(id) + '<b class="dot second"></b>';
       b.onclick = () => nodeInfo(id);
       return b;
     }),
@@ -424,8 +461,8 @@ function grid(count) {
 function defaults() {
   options(
     'route',
-    ROUTES.slice(1).map((s, i) => [i + 1, s]),
-    1,
+    [[BOTH, 'FDCAN1 + FDCAN2 · Birlikte'], ...ROUTES.slice(1).map((s, i) => [i + 1, s])],
+    BOTH,
   );
   options(
     'len',
@@ -437,7 +474,7 @@ function defaults() {
     PATTERNS.map((s, i) => [i, s]),
     4,
   );
-  $('setup').elements.rate.value = '2';
+  $('setup').elements.rate.value = $('setup').elements.rate2.value = '2';
   $('count').value = 10000;
   customEdited = false;
   bitPage = 0;
@@ -447,12 +484,13 @@ function defaults() {
   $('dst').value = size;
 }
 function changeSettings() {
-  if (bench.busy) return;
-  if (bench.result) {
-    bench.clear();
-    bench.phase = 'idle';
+  if (busy()) return;
+  for (const l of lanes) {
+    l.note = '';
+    if (!l.bench.result) continue;
+    l.bench.clear();
+    l.bench.phase = 'idle';
   }
-  if (num('route') % 2 === 0 && $('fast').checked) $('setup').elements.rate.value = '5';
   paint();
 }
 $('setup').oninput = (e) => {
@@ -477,13 +515,10 @@ $('payload').onscroll = () => {
   $('hexOffsets').scrollTop = $('payload').scrollTop;
 };
 $('route').onchange = () => {
+  viewed = num('route') || 1;
   if (sim) setupSim();
   else {
-    // The gateway moves to the chosen connector and looks for the boards there.
     changeSettings();
-    bench.clear();
-    bench.phase = 'idle';
-    log('Kanal ' + ROUTES[num('route')] + ' olarak seçildi. Kabloyu bu konnektöre takın.');
     scan();
   }
 };
@@ -495,45 +530,63 @@ $('swap').onclick = () => {
 };
 $('defaults').onclick = () => {
   defaults();
-  if (serial?.gateway) $('route').value = serial.gateway.route;
+  if (serial?.gateway) $('route').value = gatewayMode();
   if (sim) {
     offline.clear();
-    dropEvery = 0;
+    dropEvery = brokenRoute = 0;
     setupSim();
   } else changeSettings();
   log('Panel ayarları varsayılan değerlere döndü.');
 };
-function issueCommand(op) {
-  bench.send(request(op));
+// The first choice after connecting. UART4 can carry one bus at a time.
+function gatewayMode() {
+  const { route } = serial.gateway;
+  return route === BOTH && !wireTrace() ? 1 : route;
 }
 function healthy(n) {
   return !!n && n.state !== 5 && !n.off && !n.error;
 }
+const readyOn = (l, id) => healthy(l.bench.visible(id));
+function readyNodes() {
+  const all = Array.from({ length: size }, (_, i) => i + 1);
+  return all.filter((id) => used().some((l) => readyOn(l, id)));
+}
 function scan() {
-  if (bench.busy || abortedLink || (!sim && !serial?.gateway)) return;
-  // A scan must not inherit a previous sweep. Keep UID collision history.
-  bench.nodes.clear();
-  scanUntil = bench.now + 900;
-  bench.send(request(OP.SCAN, { route: num('route') }));
+  if (busy() || abortedLink || (!sim && !serial?.gateway)) return;
+  for (const l of used()) {
+    // A bus that failed in the last test is usable again after a scan.
+    if ([...l.bench.nodes.values()].some((n) => n.state === 5)) l.bench.command(OP.RESET);
+    // A scan must not inherit a previous sweep. Keep UID collision history.
+    l.bench.nodes.clear();
+    l.bench.command(OP.SCAN, { route: l.route });
+  }
+  scanUntil = clock() + 900;
   paint();
 }
-$('scan').onclick = scan;
+$('scan').onclick = () => {
+  changeSettings();
+  scan();
+};
 function setupSim() {
   abortedLink = false;
-  bench = new Coordinator((line) => sim.send(line), log, record, size);
-  sim = new BenchSim((line) => bench.ingest(line), num('route'), size);
+  sim = true;
+  buildLanes(num('route') === BOTH ? [1, 2] : [num('route')], (l, line) => l.sim.send(line));
   monitor.reset();
-  sim.onFrame = (f) => monitor.add(f);
+  for (const l of lanes) {
+    l.sim = new BenchSim((line) => l.bench.ingest(line), l.route, size);
+    l.sim.onFrame = (f) => monitor.add({ ...f, route: l.route });
+    for (let id = 1; id <= size; id++)
+      if (offline.has(id) || (id > 1 && l.route === brokenRoute)) l.sim.online(id, false);
+    l.sim.loss(dropEvery);
+  }
   $('filter').value = 'all';
   $('query').value = '';
-  offline.forEach((i) => {
-    if (i <= size) sim.online(i, false);
-  });
-  sim.loss(dropEvery);
   lastClock = performance.now();
-  sim.step(510);
-  bench.tick(510);
-  log('Simülasyon · ' + ROUTES[num('route')] + ' · ' + size + ' sanal düğüm.');
+  for (const l of lanes) {
+    l.sim.step(510);
+    l.bench.tick(510);
+  }
+  log('Simülasyon · ' + lanes.map((l) => ROUTES[l.route]).join(' + ') + ' · ' + size + ' sanal düğüm.');
   scan();
   changeSettings();
 }
@@ -545,7 +598,7 @@ function wireTrace() {
 function wireFrame(link, f) {
   if (serial !== link || !link.gateway) return;
   const node = f.id > 0x100 && f.id <= 0x128 ? f.id - 0x100 : 0;
-  const c = bench.cfg;
+  const c = lane(f.route)?.bench.cfg;
   // A test frame carries only a session tag. Its ends come from that session.
   const known = f.brs && c && ((f.id >>> 20) & 255) === (c.run & 255);
   monitor.add({
@@ -555,6 +608,7 @@ function wireFrame(link, f) {
     data: f.data,
     src: f.sent ? link.gateway.id : known ? c.src : node,
     dst: known ? c.dst : 0,
+    route: f.route,
     wire: true,
   });
 }
@@ -595,7 +649,7 @@ class SerialLink {
         );
     }, 3000);
   }
-  accept(line, manager) {
+  accept(line) {
     if (this.closed || serial !== this) return;
     if (!this.gateway) {
       if (performance.now() >= this.deadline) return;
@@ -604,23 +658,34 @@ class SerialLink {
       clearTimeout(this.retry);
       clearTimeout(this.timeout);
       this.gateway = gateway;
-      manager.addresses.set(gateway.id, gateway.uid);
-      manager.seen.set(gateway.uid, gateway.id);
-      $('route').value = gateway.route;
+      buildLanes(gateway.route === BOTH ? [1, 2] : [gateway.route], (l, command) => this.send(command, l));
+      lanes[0].bench.addresses.set(gateway.id, gateway.uid);
+      lanes[0].bench.seen.set(gateway.uid, gateway.id);
+      $('route').value = gatewayMode();
+      viewed = num('route') || 1;
       setScope(false);
-      log(addr(gateway.id) + ' geçidi doğrulandı · ' + ROUTES[gateway.route] + ' · ' + this.name, 'ok');
+      log(
+        addr(gateway.id) +
+          ' geçidi doğrulandı · ' +
+          lanes.map((l) => ROUTES[l.route]).join(' + ') +
+          ' · ' +
+          this.name,
+        'ok',
+      );
       scan();
       changeSettings();
       return;
     }
     if (line.startsWith('G') && gatewayResponse(line, this.nonce)) return;
-    if (!wireTrace()) monitor.serial(line, Math.floor((performance.now() - this.epoch) * 1000));
-    manager.ingest(line);
-    // The gateway reports the connector it uses at the moment.
-    const now = manager.nodes.get(this.gateway.id);
-    if (now && now.route <= 2) this.gateway.route = now.route;
+    // T lines come from the second bus of a gateway with both.
+    const l = lanes[line[0] === 'T' && lanes.length > 1 ? 1 : 0];
+    if (!wireTrace()) monitor.serial(line, this.time(), l.route);
+    l.bench.ingest(line);
   }
-  send(line) {
+  time() {
+    return Math.floor((performance.now() - this.epoch) * 1000);
+  }
+  send(line, l) {
     if (!this.gateway && line[0] !== 'Q') return;
     const queuedAt = performance.now();
     this.writes = this.writes
@@ -630,8 +695,7 @@ class SerialLink {
         const timer = setTimeout(() => serialLost(this), 1100);
         try {
           await this.writer.write(new TextEncoder().encode(line));
-          if (serial === this && line[0] === 'C' && !wireTrace())
-            monitor.serial(line, Math.floor((performance.now() - this.epoch) * 1000));
+          if (serial === this && l && !wireTrace()) monitor.serial(line, this.time(), l.route);
         } finally {
           clearTimeout(timer);
         }
@@ -640,7 +704,7 @@ class SerialLink {
         if (!this.closed) serialLost(this);
       });
   }
-  async listen(manager) {
+  async listen() {
     const decoder = new TextDecoder();
     let fragment = '';
     try {
@@ -649,7 +713,7 @@ class SerialLink {
         if (done) break;
         for (const ch of decoder.decode(value, { stream: true })) {
           if (ch === '\n') {
-            this.accept(fragment, manager);
+            this.accept(fragment);
             fragment = '';
           } else if (fragment.length < 106) fragment += ch;
         }
@@ -682,20 +746,26 @@ function serialLost(link, reason = 'Seri bağlantı kesildi. Yeniden bağlanın.
   monitor.dirty = true;
   abortedLink = true;
   serial = null;
-  bench.disconnected();
+  for (const l of lanes) l.bench.disconnected();
   scanUntil = 0;
   log(reason, 'error');
   link.close();
   toast(reason);
   paint();
 }
+// Same rule as linux/70-stlink.rules.
+const UDEV = `echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="0483", ATTR{idProduct}=="3748|374b|3752", MODE="0660", GROUP="plugdev", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/70-stlink.rules
+sudo udevadm control --reload-rules
+sudo udevadm trigger --subsystem-match=usb`;
 async function connect(probe = false) {
   if (probe ? !navigator.usb : !navigator.serial) {
     modal(
       probe ? 'WebUSB kullanılamıyor' : 'Web Serial kullanılamıyor',
-      '<p>Paneli bilgisayarınızda Chrome veya Edge ile açın. Güvenli bağlam ve ' +
-        (probe ? 'USB' : 'seri port') +
-        ' erişimi gerekir. Simülasyonu çevrimdışı kullanabilirsiniz.</p>',
+      '<p>Paneli bilgisayarınızda Chromium, Chrome veya Edge ile açın. Firefox ' +
+        (probe ? 'ST-LINK' : 'seri port') +
+        ' bağlantısını desteklemez. Simülasyonu çevrimdışı kullanabilirsiniz.</p>' +
+        '<p>Pardus ve Debian’da Chromium kurmak için terminalde şunu çalıştırın:</p>' +
+        '<pre>sudo apt install chromium</pre>',
     );
     return;
   }
@@ -717,13 +787,13 @@ async function connect(probe = false) {
     link.epoch = performance.now();
     serial = link;
     linkName = probe ? 'ST-LINK' : 'Seri port';
-    sim = null;
+    sim = false;
     abortedLink = false;
-    dropEvery = 0;
+    dropEvery = brokenRoute = 0;
     offline.clear();
-    bench = new Coordinator((line) => link.send(line), log, record, size);
+    buildLanes([1], () => {}); // Until N01 tells which buses it has.
     lastClock = performance.now();
-    link.listen(bench);
+    link.listen();
     scanUntil = 0;
     log(
       probe
@@ -737,12 +807,24 @@ async function connect(probe = false) {
       if (probe) {
         // SecurityError and NetworkError mean another program or a missing driver.
         const taken = ['SecurityError', 'NetworkError', 'InvalidStateError'].includes(e.name);
+        const linux = taken && /Linux/.test(navigator.userAgent);
         const text = taken
-          ? 'ST-LINK açılamadı. STM32CubeProgrammer, CubeIDE veya IAR açıksa kapatın. Windows’ta ST-LINK USB sürücüsünü kurun.'
+          ? 'ST-LINK açılamadı. STM32CubeProgrammer, CubeIDE, OpenOCD veya IAR açıksa kapatın.' +
+            (linux ? '' : ' Windows’ta ST-LINK USB sürücüsünü kurun.')
           : e.message;
         log(text + (taken ? ' (' + e.message + ')' : ''), 'error');
-        modal('ST-LINK bağlantısı kurulamadı', '<p id="linkError"></p>');
+        modal(
+          'ST-LINK bağlantısı kurulamadı',
+          '<p id="linkError"></p>' +
+            (linux
+              ? '<p>Linux, USB aygıtlarına erişim için bir kez izin tanımlanmasını ister. Terminalde şunu çalıştırın, sonra ST-LINK’i çıkarıp yeniden takın:</p><pre id="udev"></pre><button class="btn" id="copyUdev">Komutu kopyala</button>'
+              : ''),
+        );
         set('linkError', text);
+        if (linux) {
+          set('udev', UDEV);
+          $('copyUdev').onclick = () => copyText(UDEV);
+        }
       } else {
         log('Seri port açılamadı. ' + e.message, 'error');
         toast('Seri port açılamadı.');
@@ -764,45 +846,48 @@ $('port').onclick = async () => {
   paint();
   await prior.close();
   connecting = false;
-  bench.disconnected();
+  for (const l of lanes) l.bench.disconnected();
   log(prior.name + ' bağlantısı kapatıldı. Simülasyona dönmek için ağ ayarlarını açın.');
   paint();
 };
 $('setup').onsubmit = (e) => {
   e.preventDefault();
-  if (
-    bench.busy ||
-    abortedLink ||
-    connecting ||
-    scanUntil ||
-    (!sim && (!serial?.gateway || num('route') !== serial.gateway.route))
-  )
+  if ($('start').disabled || busy() || abortedLink || connecting || scanUntil || (!sim && !serial?.gateway))
     return;
-  try {
-    bench.start(config());
-    if (monitor.endSnapshot) monitor.freeze(false);
-    if (
-      (sim || wireTrace()) &&
-      monitor.firstTest &&
-      !monitor.snapshot &&
-      $('filter').value === 'all' &&
-      !$('query').value
-    ) {
-      $('filter').value = 'data';
-      monitor.dirty = true;
-    }
-    monitor.firstTest = false;
-    monitor.runStart = monitor.total;
+  const trouble = new Map(used().map((l) => [l, problem(l)]));
+  if (!used().some((l) => !trouble.get(l))) return;
+  if (monitor.endSnapshot) monitor.freeze(false);
+  if (
+    (sim || wireTrace()) &&
+    monitor.firstTest &&
+    !monitor.snapshot &&
+    $('filter').value === 'all' &&
+    !$('query').value
+  ) {
+    $('filter').value = 'data';
     monitor.dirty = true;
-    setScope(false);
-  } catch (err) {
-    toast(err.message);
-    log(err.message, 'warn');
   }
+  monitor.firstTest = false;
+  monitor.runStart = monitor.total;
+  monitor.dirty = true;
+  // A bus that is not ready must neither delay nor stop the other one.
+  for (const l of used()) {
+    l.bench.clear();
+    l.bench.phase = 'idle';
+    l.note = trouble.get(l);
+    try {
+      if (!l.note) l.bench.start(config(l.route));
+    } catch (err) {
+      l.note = err.message;
+    }
+    if (l.note) log(busName(l.route) + ' başlatılmadı. ' + l.note, 'warn');
+  }
+  if (!shown().bench.busy) viewed = used().find((l) => l.bench.busy)?.route ?? viewed;
+  setScope(false);
   paint();
 };
 $('stop').onclick = () => {
-  bench.stop('', true);
+  for (const l of lanes) l.bench.stop('', true);
   paint();
 };
 
@@ -814,20 +899,18 @@ function details(rows) {
 function statusId(id) {
   return '0x' + (0x100 + id).toString(16).toUpperCase().padStart(3, '0');
 }
-function inventoryReady() {
-  return (
-    !!serial?.gateway &&
-    !bench.busy &&
-    !scanUntil &&
-    !bench.check(config(), true) &&
-    serial.gateway.id <= size &&
-    bench.visible(serial.gateway.id)?.uid === serial.gateway.uid
+function inventoryLane() {
+  if (!serial?.gateway || busy() || scanUntil) return null;
+  const { id, uid } = serial.gateway;
+  return lanes.find(
+    (l) => !l.bench.check({ route: l.route }, true) && id <= size && l.bench.visible(id)?.uid === uid,
   );
 }
+const stateText = (n) => ERRORS[n.error] || (n.off ? 'Bus-off' : STATES[n.state]);
 function refreshAddresses() {
   if (!$('dialog').open || !$('deviceRows')) return;
   const gateway = serial?.gateway?.id ?? 1;
-  const valid = inventoryReady();
+  const valid = !!inventoryLane();
   $('getInventory').disabled = !valid;
   set(
     'addressHint',
@@ -835,24 +918,25 @@ function refreshAddresses() {
       ? 'Sanal ağ · UID değerleri örnektir. Gerçek kart listesi için seri porta bağlanın.'
       : valid
         ? 'Tüm kartlar görüldü. UID listesini yerel envanter olarak indirebilirsiniz.'
-        : bench.conflict || 'UID kaydı için geçidi bağlayın ve tüm adresleri doğrulayın.',
+        : lanes.map((l) => l.bench.conflict).find(Boolean) || 'UID kaydı için geçidi bağlayın ve tüm adresleri doğrulayın.',
   );
-  for (const id of bench.ids) {
-    const n = bench.visible(id);
+  for (const id of lanes[0].bench.ids) {
+    const at = lanes.filter((l) => l.bench.visible(id));
+    const n = at[0]?.bench.visible(id);
     const row = $('dev' + id);
     if (!row) return;
     const values = [
       addr(id),
       id === gateway ? 'Geçit' : 'Düğüm',
       statusId(id),
-      n ? ROUTES[n.route].split(' · ')[0] : '—',
+      at.map((l) => busName(l.route)).join(' + ') || '—',
       n ? n.uid.match(/.{8}/g).join(' ') : '—',
-      n ? ERRORS[n.error] || STATES[n.state] : 'Yok',
+      at.map((l) => stateText(l.bench.visible(id))).join(' / ') || 'Yok',
     ];
     values.forEach((v, k) => {
       if (row.cells[k].textContent !== v) row.cells[k].textContent = v;
     });
-    row.className = healthy(n) ? '' : 'bad';
+    row.className = at.length && at.every((l) => readyOn(l, id)) ? '' : 'bad';
   }
 }
 $('addressBook').onclick = () => {
@@ -863,17 +947,18 @@ $('addressBook').onclick = () => {
       '</tr></thead><tbody id="deviceRows"></tbody></table></div>' +
       '<div class="row"><span class="small">Yönetim · 0x060</span><button class="btn right" id="getInventory" disabled>UID listesini indir</button></div>',
   );
-  for (const id of bench.ids) {
+  for (const id of lanes[0].bench.ids) {
     const tr = $('deviceRows').insertRow();
     tr.id = 'dev' + id;
     for (let i = 0; i < 6; i++) tr.insertCell();
   }
   $('getInventory').onclick = () => {
-    if (!inventoryReady()) return;
+    const l = inventoryLane();
+    if (!l) return;
     const lines = ['id,uid,route,gateway'];
-    for (const id of bench.ids) {
-      const n = bench.visible(id);
-      lines.push([id, n.uid, n.route, Number(id === serial.gateway.id)].join(','));
+    for (const id of l.bench.ids) {
+      const n = l.bench.visible(id);
+      lines.push([id, n.uid, serial.gateway.route, Number(id === serial.gateway.id)].join(','));
     }
     downloadText(lines.join('\r\n') + '\r\n', 'inventory.csv');
   };
@@ -881,7 +966,8 @@ $('addressBook').onclick = () => {
 };
 
 function nodeInfo(id) {
-  const n = bench.visible(id),
+  const on = lanes.filter((l) => l.bench.visible(id)),
+    n = on[0]?.bench.visible(id),
     down = offline.has(id);
   modal(
     'Düğüm ' + pad(id),
@@ -889,15 +975,22 @@ function nodeInfo(id) {
       ? details([
           ['Rol', id === (serial?.gateway?.id ?? 1) ? 'Ağ geçidi' : 'Düğüm'],
           ['Durum kimliği', statusId(id)],
-          ['Durum', ERRORS[n.error] || STATES[n.state]],
-          ['Profil', ROUTES[n.route]],
-          ['Veri hızı', n.rate + ' Mbit/s'],
-          ['TEC / REC', n.tec + ' / ' + n.rec],
-          ['TX / RX', fmt(n.tx) + ' / ' + fmt(n.rx)],
           ['UID', n.uid.match(/.{8}/g).join(' ')],
-        ])
+        ]) +
+        on
+          .map((l) => {
+            const v = l.bench.visible(id);
+            return details([
+              ['Kanal', ROUTES[v.route]],
+              ['Durum', stateText(v)],
+              ['Veri hızı', v.rate + ' Mbit/s'],
+              ['TEC / REC', v.tec + ' / ' + v.rec],
+              ['TX / RX', fmt(v.tx) + ' / ' + fmt(v.rx)],
+            ]);
+          })
+          .join('')
       : '<p>Düğüm yanıt vermiyor.</p>') +
-      (!bench.busy && healthy(n)
+      (!busy() && on.some((l) => readyOn(l, id))
         ? '<div class="pair"><button id="pickSrc" class="btn tx">Kaynak seç</button><button id="pickDst" class="btn rx">Hedef seç</button></div>'
         : '') +
       (sim
@@ -921,57 +1014,66 @@ function nodeInfo(id) {
     $('toggleNode').onclick = () => {
       if (down) offline.delete(id);
       else offline.add(id);
-      sim.online(id, down);
+      for (const l of lanes) if (id === 1 || l.route !== brokenRoute) l.sim.online(id, down);
       closeModal();
       log(addr(id) + (down ? ' yeniden bağlandı.' : ' bağlantısı kesildi.'), 'warn');
       if (!down) {
-        bench.nodes.delete(id);
-        if (id === 1) bench.nodes.clear();
+        for (const { bench } of lanes) id === 1 ? bench.nodes.clear() : bench.nodes.delete(id);
       }
       paint();
     };
 }
-$('detail').onclick = () => {
-  const s = bench.sample,
-    c = bench.cfg || config(),
-    r = bench.result;
+function laneDetails(l) {
+  const { sample: s, result: r } = l.bench,
+    c = l.bench.cfg || config(l.route);
+  return details([
+    ['Kanal', ROUTES[l.route]],
+    ['Yön', addr(c.src) + ' → ' + addr(c.dst)],
+    ['Nominal / veri', '500 kbit/s · ' + c.rate + ' Mbit/s'],
+    ['Yük', c.len + ' bayt · ' + PATTERNS[c.pattern]],
+    ['Tekrar / bozuk', fmt(s.duplicate) + ' / ' + fmt(s.corrupt)],
+    ['Tepe TEC / REC', s.tec + ' / ' + s.rec],
+    ['Bus-off gözlendi', s.off ? 'Evet' : 'Hayır'],
+    ['Geçersiz seri satır', l.bench.bad],
+    [
+      'Kayıp oranı',
+      r && r.tx && r.lost != null
+        ? '%' + ((100 * r.lost) / r.tx).toLocaleString('tr-TR', { maximumFractionDigits: 5 })
+        : '—',
+    ],
+    ['Kaynak süresi', s.txUS != null ? fmt(s.txUS) + ' µs' : '—'],
+  ]);
+}
+$('detail').onclick = () =>
   modal(
     'Test ayrıntıları',
-    details([
-      ['Yön', addr(c.src) + ' → ' + addr(c.dst)],
-      ['Profil', ROUTES[c.route]],
-      ['Nominal / veri', '500 kbit/s · ' + c.rate + ' Mbit/s'],
-      ['Yük', c.len + ' bayt · ' + PATTERNS[c.pattern]],
-      ['Tekrar / bozuk', fmt(s.duplicate) + ' / ' + fmt(s.corrupt)],
-      ['Tepe TEC / REC', s.tec + ' / ' + s.rec],
-      ['Bus-off gözlendi', s.off ? 'Evet' : 'Hayır'],
-      ['Geçersiz seri satır', bench.bad],
-      [
-        'Kayıp oranı',
-        r && r.tx && r.lost != null
-          ? '%' + ((100 * r.lost) / r.tx).toLocaleString('tr-TR', { maximumFractionDigits: 5 })
-          : '—',
-      ],
-      ['Kaynak süresi', s.txUS != null ? fmt(s.txUS) + ' µs' : '—'],
-    ]) +
+    used().map(laneDetails).join('') +
       '<p>TX, kaynağın kuyruğa aldığı paketleri gösterir. Kayıp, tüm düğümlerin duruş onayından sonra geçerli RX ile karşılaştırılarak hesaplanır. TEC ve REC örneklenmiş en yüksek değerlerdir.</p>',
   );
-};
 $('lab').onclick = () => {
-  if (bench.busy) return;
+  if (busy()) return;
   modal(
     sim ? 'Simülasyon ayarları' : 'Ağ ayarları',
     '<label>Beklenen düğüm sayısı<input id="size" type="number" min="2" max="40" value="' +
       size +
       '"></label>' +
       (sim
-        ? '<label>Paket kaybı<select id="drops"></select></label><p>Sanal ağ ayarları uygulandığında tüm düğümler yeniden başlatılır. Fiziksel hat gecikmesi ve parazit modellenmez.</p>'
-        : '<p>Adresler N01’den başlayarak artar. Hazır HEX paketinde geçit N01’dir. UART4 profili karttan okunur. Anahtar ve yazılım profilleri aynı olmalıdır.</p>') +
+        ? '<label>Paket kaybı<select id="drops"></select></label><label>Kablosu takılı olmayan kanal<select id="broken"></select></label><p>Sanal ağ ayarları uygulandığında tüm düğümler yeniden başlatılır. Fiziksel hat gecikmesi ve parazit modellenmez.</p>'
+        : '<p>Adresler N01’den başlayarak artar. Hazır HEX paketinde geçit N01’dir. Kanallar karttan okunur. Bütün kartlar aynı klasörden programlanmalıdır.</p>') +
       '<button class="primary" id="applyLab">Uygula</button><button class="btn" id="resetNet">' +
       (abortedLink ? 'Simülasyona dön' : 'Ağı sıfırla') +
       '</button>',
   );
-  if (sim)
+  if (sim) {
+    options(
+      'broken',
+      [
+        [0, 'Yok'],
+        [1, 'FDCAN1'],
+        [2, 'FDCAN2'],
+      ],
+      brokenRoute,
+    );
     options(
       'drops',
       [
@@ -983,18 +1085,22 @@ $('lab').onclick = () => {
       ],
       dropEvery,
     );
+  }
   $('applyLab').onclick = () => {
     if (!$('size').reportValidity() || num('size') < 2) return;
     grid(num('size'));
     closeModal();
     if (sim) {
       dropEvery = num('drops');
+      brokenRoute = num('broken');
       offline.clear();
       setupSim();
       if (dropEvery) log('Her ' + dropEvery + ' paketten biri düşürülecek.', 'warn');
     } else {
-      bench.size = size;
-      bench.ids = Array.from({ length: size }, (_, i) => i + 1);
+      for (const { bench } of lanes) {
+        bench.size = size;
+        bench.ids = Array.from({ length: size }, (_, i) => i + 1);
+      }
       changeSettings();
       scan();
     }
@@ -1002,14 +1108,13 @@ $('lab').onclick = () => {
   $('resetNet').onclick = () => {
     closeModal();
     if (sim || abortedLink) {
-      dropEvery = 0;
+      dropEvery = brokenRoute = 0;
       offline.clear();
       setupSim();
     } else {
       if (!serial?.gateway) return;
-      issueCommand(OP.RESET);
-      bench.clear();
-      bench.phase = 'idle';
+      for (const l of lanes) l.bench.command(OP.RESET);
+      changeSettings();
       log('Tüm düğümlere sıfırlama komutu gönderildi.', 'warn');
       scan();
     }
@@ -1019,12 +1124,12 @@ $('help').onclick = () =>
   modal(
     'Kısa kılavuz',
     '<p><strong>1 · Ağı seçin</strong><br>Simülasyon 40 sanal kartla başlar. Ağ ayarlarından kart sayısını ve yapay paket kaybını değiştirebilirsiniz.</p>' +
-      '<p><strong>2 · Uçları belirleyin</strong><br>Düğüm numarasına tıklayıp kaynak veya hedef seçin. Veri hızı tüm hatta uygulanır. Nominal hız 500 kbit/s olarak kalır.</p>' +
+      '<p><strong>2 · Uçları belirleyin</strong><br>Düğüm numarasına tıklayıp kaynak veya hedef seçin. Kanal olarak FDCAN1 + FDCAN2 seçiliyse iki hat aynı testte birlikte çalışır, her birinin hızı ayrı seçilir. Kablosu takılı olmayan kanal başlatılmaz ve diğerini etkilemez. Veri hızı o hattaki tüm kartlara uygulanır. Nominal hız 500 kbit/s olarak kalır.</p>' +
       '<p><strong>3 · Özel veri</strong><br>Özel HEX deseninde baytları 01 AF 0C gibi girin. Boyutla eşleşmeyen veri gönderilmez. Bit grafiği yükün mantıksal önizlemesidir. Fiziksel sinyal veya bit doldurma gösterilmez.</p>' +
       '<p><strong>4 · Mesaj izleme</strong><br>Bir satıra tıklayarak tüm baytları açın. Görüntüyü dondurmak trafiği durdurmaz. Tampon en son 5.000 kaydı saklar. Test verisi ve Kayıplar filtreleri son testi gösterir. ST-LINK bağlantısında N01 kartının hatta gördüğü gerçek CAN çerçeveleri görünür. UART4 bağlantısında yalnızca geçit komut ve durum kayıtları vardır.</p>' +
       '<p><strong>5 · Testi çalıştırın</strong><br>Tüm kartlar onay verince veri akışı başlar. Sekmeyi ön planda tutun. Sonuçları Test geçmişi bölümünden CSV olarak indirin.</p>' +
       '<p><strong>Mesajın ulaştığını doğrulama</strong><br>TX kuyruğu kaynağın gönderime verdiği, Alınan RX ise hedef kartın sırasını ve tüm baytlarını doğruladığı paketleri sayar. TX ile RX eşit, kayıp 0 ise paketlerin tamamı hedefe doğru ulaşmıştır.</p>' +
-      '<p><strong>ST-LINK bağlantısı</strong><br>ST-LINK/V2’yi N01 kartının programlama konnektörüne takın. SWCLK, SWDIO ve GND yeterlidir. Kart kendi beslemesiyle çalışmalıdır. STM32CubeProgrammer, CubeIDE ve IAR kapalı olmalıdır. İşlemci durdurulmaz.</p>' +
+      '<p><strong>ST-LINK bağlantısı</strong><br>ST-LINK/V2’yi N01 kartının programlama konnektörüne takın. SWCLK, SWDIO ve GND yeterlidir. Kart kendi beslemesiyle çalışmalıdır. STM32CubeProgrammer, CubeIDE, OpenOCD ve IAR kapalı olmalıdır. Pardus ve Debian’da Chromium kullanın ve USB iznini bir kez tanımlayın (linux klasörü). İşlemci durdurulmaz.</p>' +
       '<p><strong>UART4 bağlantısı</strong><br>N01 üzerinde UART4, 115200 8N1. PC10 (TX) → adaptör RX, PC11 (RX) ← adaptör TX ve ortak GND. Yalnızca 3,3 V mantık kullanın. MCP2518FD MISO hattı yüksek empedansta veya ayrılmış olmalıdır. SPI profilleri şu an sadece simülasyonda kullanılabilir. Panel donanım anahtarını değiştirmez.</p>',
   );
 
@@ -1038,12 +1143,13 @@ function graph() {
     canvas.width = Math.round(w * ratio);
     canvas.height = Math.round(h * ratio);
   }
+  const { bench, route } = shown();
   const g = canvas.getContext('2d');
   g.setTransform(ratio, 0, 0, ratio, 0, 0);
   g.clearRect(0, 0, w, h);
   show('cursorText', false);
   if ($('bits').getAttribute('aria-pressed') === 'true') {
-    const c = bench.cfg || config();
+    const c = bench.cfg || config(route);
     const bytes = preview(c);
     bitPage = Math.max(0, Math.min(bitPage, Math.ceil(c.len / 8) - 1));
     const offset = bitPage * 8;
@@ -1123,16 +1229,129 @@ function graph() {
   plot('rx', '#e88116', [6, 5]);
   g.restore();
 }
+// Why a bus cannot start now. Common settings are reported for every bus.
+function problem(l) {
+  const c = config(l.route);
+  return validate(c, size) || l.bench.check(c, true);
+}
+function overall() {
+  const list = used(),
+    running = list.filter((l) => l.bench.busy);
+  if (running.length) {
+    const same = running.every((l) => l.bench.phase === running[0].bench.phase);
+    return [phaseText[same ? running[0].bench.phase : 'running'], 'good'];
+  }
+  const results = list.flatMap((l) => l.bench.result || []);
+  if (!results.length) return [phaseText.idle, ''];
+  const outcome = results[0].outcome;
+  if (results.length === list.length && results.every((r) => r.outcome === outcome))
+    return [outcome, { Tamamlandı: 'good', Doğrulanamadı: 'bad' }[outcome] || 'warn'];
+  return results.some((r) => r.outcome === 'Tamamlandı')
+    ? ['Kısmen tamamlandı', 'warn']
+    : ['Doğrulanamadı', 'bad'];
+}
+function paintLane(route) {
+  const l = used().find((x) => x.route === route || x.route === route + 2);
+  show('lane' + route, !!l);
+  if (!l) return;
+  const { sample: s, result: r, phase, cfg } = l.bench;
+  const c = cfg || config(l.route);
+  set2($('lane' + route).cells[0], busName(l.route));
+  const lossy = r && (r.lost || r.corrupt || r.duplicate);
+  tag(
+    'phase' + route,
+    l.note ? 'Başlatılmadı' : r ? r.outcome : phaseText[phase],
+    phase === 'fault'
+      ? 'bad'
+      : l.note || lossy || phase === 'stopped'
+        ? 'warn'
+        : l.bench.busy || r
+          ? 'good'
+          : '',
+  );
+  const values = {
+    tx: fmt(s.tx),
+    rx: fmt(s.rx),
+    loss: r?.lost != null ? fmt(r.lost) : '—',
+    speed:
+      s.txUS && s.txUS < 0xffffffff
+        ? ((s.tx * 8 * c.len) / s.txUS).toLocaleString('tr-TR', { maximumSignificantDigits: 3 })
+        : '—',
+    tec: s.tec + ' / ' + s.rec,
+    // Without a test this is the present state of the gateway's own port.
+    busOff: s.off || (!cfg && l.bench.visible(1)?.off) ? 'Evet' : r?.issue || !cfg ? '—' : 'Hayır',
+  };
+  for (const [key, text] of Object.entries(values)) set(key + route, text);
+  $('loss' + route).className = r?.lost ? 'bad' : '';
+  $('busOff' + route).className = values.busOff === 'Evet' ? 'bad' : '';
+}
+function set2(el, text) {
+  if (el.textContent !== text) el.textContent = text;
+}
+function paintNodes(c) {
+  const list = used(),
+    pair = list.length > 1;
+  $('nodes').classList.toggle('dual', pair);
+  const counts = list.map((l) => l.bench.ids.filter((i) => readyOn(l, i)).length);
+  tag(
+    'online',
+    pair
+      ? list.map((l, i) => busName(l.route) + ' ' + counts[i] + '/' + size).join(' · ')
+      : counts[0] + ' / ' + size + ' aktif',
+    counts.every((n) => n === size) ? 'good right' : 'warn right',
+  );
+  for (let i = 1; i <= size; i++) {
+    const b = $('node' + i);
+    const nodes = list.map((l) => l.bench.visible(i));
+    const style =
+      'node' +
+      (i === c.src ? ' source' : i === c.dst ? ' target' : '') +
+      (nodes.every((n) => !n) ? ' off' : nodes.some((n) => n && !healthy(n)) ? ' fault' : '');
+    if (b.className !== style) b.className = style;
+    nodes.forEach((n, k) => {
+      const dot = b.children[k],
+        look = 'dot' + (k ? ' second' : '') + (!n ? ' gone' : healthy(n) ? '' : ' wrong');
+      if (dot.className !== look) dot.className = look;
+    });
+    const title =
+      'Düğüm ' +
+      pad(i) +
+      (i === c.src ? ' · Kaynak' : i === c.dst ? ' · Hedef' : '') +
+      nodes
+        .map(
+          (n, k) =>
+            ' · ' +
+            (pair ? busName(list[k].route) + ' ' : '') +
+            (n ? stateText(n) + ' ' + n.rate + ' Mbit/s' : 'Çevrimdışı'),
+        )
+        .join('');
+    if (b.title !== title) {
+      b.title = title;
+      b.setAttribute('aria-label', title);
+    }
+  }
+}
 function paint() {
-  if (!bench) return;
-  const busy = bench.busy,
-    c = config(),
-    s = bench.sample,
-    r = bench.result;
+  if (!lanes.length) return;
+  const working = busy(),
+    list = used(),
+    view = shown(),
+    c = config(view.route);
   const wired = !!serial;
   const probing = wired && !serial.gateway;
+  const pair = list.length > 1;
   $('route').disabled = !sim && !serial?.gateway;
-  for (const o of $('route').options) o.disabled = !sim && o.value > 2;
+  for (const o of $('route').options)
+    o.disabled = Number(o.value) === BOTH ? !canPair() : !sim && !lane(Number(o.value));
+  for (const n of [1, 2]) {
+    const on = list.some((l) => l.route % 2 === n % 2);
+    show('rateRow' + n, on);
+    show('rates' + n, on);
+    set('bitrate' + n, pair ? 'FDCAN' + n + ' veri hızı' : 'Veri hızı');
+    $('view' + n).setAttribute('aria-pressed', view.route === n);
+    paintLane(n);
+  }
+  show('views', pair);
   $('lab').className = wired ? 'wired' : '';
   $('lab').querySelector('span').textContent = sim
     ? 'Simülasyon'
@@ -1149,7 +1368,9 @@ function paint() {
   set(
     'footerMode',
     sim
-      ? 'Sanal ağ · Fiziksel ölçüm yapılmıyor' + (dropEvery ? ' · Kayıp 1/' + dropEvery : '')
+      ? 'Sanal ağ · Fiziksel ölçüm yapılmıyor' +
+          (dropEvery ? ' · Kayıp 1/' + dropEvery : '') +
+          (brokenRoute ? ' · ' + busName(brokenRoute) + ' kablosu yok' : '')
       : wired
         ? probing
           ? serial.name + ' geçidi aranıyor…'
@@ -1159,23 +1380,15 @@ function paint() {
             (wireTrace() ? ' · ' + serial.port.probe.name + ' · SWD' : ' · 115200 bit/s · 8N1')
         : 'Seri port kapalı',
   );
-  $('lab').disabled =
-    $('defaults').disabled =
-    $('port').disabled =
-    $('swd').disabled =
-    $('fields').disabled =
-      busy || connecting;
-  $('past').disabled = busy;
-  $('lab').disabled = busy || connecting || probing;
-  $('defaults').disabled = busy || connecting || probing;
-  $('scan').disabled = busy || abortedLink || connecting || probing || !!scanUntil;
-  $('fast').disabled = c.route % 2 === 0;
-  show('rateNote', $('fast').disabled);
-  const count = bench.ids.filter((i) => healthy(bench.visible(i))).length;
-  $('shuffle').disabled = count < 2;
-  set('channel', ROUTES[c.route]);
+  $('port').disabled = $('swd').disabled = $('fields').disabled = working || connecting;
+  $('past').disabled = working;
+  $('lab').disabled = $('defaults').disabled = working || connecting || probing;
+  $('scan').disabled = working || abortedLink || connecting || probing || !!scanUntil;
+  $('shuffle').disabled = readyNodes().length < 2;
+  set('channel', list.map((l) => ROUTES[l.route]).join(' + '));
   const isCustom = c.pattern === 4;
-  const display = preview(bench.cfg || c);
+  const run = view.bench.cfg;
+  const display = preview(run || c);
   $('payload').readOnly = !isCustom;
   const wanted = isCustom ? customText : dumpBytes(display);
   if ($('payload').value !== wanted) $('payload').value = wanted;
@@ -1187,81 +1400,48 @@ function paint() {
       ? !c.payload
         ? 'Baytları 00–FF biçiminde girin'
         : 'Sabit veri · MSB önce'
-      : c.pattern === 3 && !bench.cfg
+      : c.pattern === 3 && !run
         ? 'Örnek · Oturumda değişir'
         : 'İlk paketin önizlemesi',
   );
   set('hexCount', display.length + ' / ' + c.len + ' B');
-  set('tec', s.tec + ' / ' + s.rec);
-  set('busOff', s.off ? 'Evet' : r?.issue || !bench.cfg ? '—' : 'Hayır');
-  $('busOff').className = s.off ? 'bad' : '';
-  $('busOff').title = 'Örneklenen durum mesajlarına göre';
+  paintNodes(c);
+  tag('phase', ...overall());
 
-  tag('online', count + ' / ' + size + ' aktif', count === size ? 'good right' : 'warn right');
-  for (const i of bench.ids) {
-    const n = bench.visible(i),
-      b = $('node' + i);
-    const style =
-      'node' +
-      (i === c.src ? ' source' : i === c.dst ? ' target' : '') +
-      (!n ? ' off' : !healthy(n) ? ' fault' : '');
-    if (b.className !== style) b.className = style;
-    const title =
-      'Düğüm ' +
-      pad(i) +
-      (i === c.src ? ' · Kaynak' : i === c.dst ? ' · Hedef' : '') +
-      ' · ' +
-      (n ? (ERRORS[n.error] || STATES[n.state]) + ' · ' + n.rate + ' Mbit/s' : 'Çevrimdışı');
-    if (b.title !== title) {
-      b.title = title;
-      b.setAttribute('aria-label', title);
-    }
-  }
-  const hasErrors = r && (r.lost || r.corrupt || r.duplicate);
-  tag(
-    'phase',
-    r ? r.outcome : phaseText[bench.phase],
-    bench.phase === 'fault'
-      ? 'bad'
-      : hasErrors || bench.phase === 'stopped'
-        ? 'warn'
-        : busy || r
-          ? 'good'
-          : '',
-  );
-  for (const k of ['tx', 'rx', 'loss', 'speed']) {
-    const val = {
-      tx: fmt(s.tx),
-      rx: fmt(s.rx),
-      loss: r?.lost != null ? fmt(r.lost) : '—',
-      speed:
-        s.txUS && s.txUS < 0xffffffff
-          ? ((s.tx * 8 * c.len) / s.txUS).toLocaleString('tr-TR', { maximumSignificantDigits: 3 })
-          : '—',
-    }[k];
-    set(k, val);
-    $(k).className = (val.length > 7 ? 'compact ' : '') + (k === 'loss' && r?.lost ? 'bad' : '');
-  }
-  const problems = probing
+  // One bus with a problem does not lock the other one.
+  const common = probing
     ? serial.name + ' yanıtı bekleniyor.'
     : abortedLink
       ? 'Ağ geçidi bağlı değil. Yeniden bağlanın veya ağ ayarlarından simülasyona dönün.'
-      : !sim && c.route !== serial?.gateway?.route
-        ? 'Profil ağ geçidiyle eşleşmiyor.'
-        : validate(c, size) || bench.check(c, true);
-  const alert = busy ? bench.issue : r?.issue || (!scanUntil ? problems : '');
+      : validate(c, size);
+  const trouble = list.map((l) => {
+    if (common) return '';
+    const { bench, note } = l;
+    if (working) return bench.issue || note;
+    return note || bench.result?.issue || (scanUntil || bench.result ? '' : problem(l));
+  });
+  const free = !common && list.some((l) => !problem(l));
+  let alert = common || trouble.map((t, i) => t && (pair ? busName(list[i].route) + ' · ' : '') + t);
+  if (Array.isArray(alert)) {
+    alert = alert.filter(Boolean).join('\n');
+    if (alert && pair && free && !working && !list.some((l) => l.bench.result))
+      alert += '\nTest başlatılırsa yalnızca hazır olan kanal veri gönderir.';
+  }
   show('alert', !!alert);
-  set('alert', alert || '');
+  set('alert', alert);
   const estimate = c.count ? 1 + ((c.count - 1) * c.interval) / 1000 : 0;
-  const pct = Math.min(1, s.tx / c.count || 0);
+  const part = list.filter((l) => l.bench.cfg);
+  const pct = part.length
+    ? part.reduce((sum, l) => sum + Math.min(1, l.bench.sample.tx / l.bench.cfg.count), 0) / part.length
+    : 0;
   $('progress').value = pct;
   set('estimate', '%' + Math.floor(100 * pct));
-  set('time', timeLabel(bench.duration()));
+  set('time', timeLabel(Math.max(...list.map((l) => l.bench.duration()))));
   set('expectedTime', timeLabel(estimate));
-  $('start').disabled = busy || connecting || !!problems || !!scanUntil;
-  $('stop').disabled = !busy || bench.phase === 'stopping';
+  $('start').disabled = working || connecting || !free || !!scanUntil;
+  $('stop').disabled = !lanes.some((l) => l.bench.busy && l.bench.phase !== 'stopping');
   drawMonitor();
-  $('export').disabled = !r;
+  $('export').disabled = working || !list.some((l) => l.bench.result);
   refreshAddresses();
   graph();
 }
@@ -1272,37 +1452,32 @@ setupSim();
 window.addEventListener('resize', () => graph());
 document.fonts.ready.then(graph);
 window.addEventListener('pagehide', () => {
-  if (bench.busy) bench.stop('Panel kapatıldı.');
+  for (const { bench } of lanes) if (bench.busy) bench.stop('Panel kapatıldı.');
 });
 setInterval(() => {
   const now = performance.now(),
     dt = Math.floor(now - lastClock);
   lastClock += dt;
   const passed = sim ? Math.min(dt, 3000) : dt;
-  if (sim) sim.step(passed);
-  bench.tick(bench.now + passed);
-  if (scanUntil && bench.now >= scanUntil) {
-    scanUntil = 0;
-    const actual = serial?.gateway?.route;
-    if (actual && num('route') !== actual) {
-      $('route').value = actual;
-      changeSettings();
-      const text = 
-        'N01 kanalı değiştirmedi. İki kanal için kartlara FDCAN1-2 klasöründeki HEX dosyalarını yükleyin.';
-      log(text, 'warn');
-      toast(text);
-    }
-    const found = bench.ids.filter((i) => healthy(bench.visible(i))).length;
-    log(
-      'Ağ taraması tamamlandı · ' + found + ' / ' + size + ' düğüm aktif.',
-      found === size ? 'ok' : 'warn',
-    );
+  for (const l of lanes) {
+    if (sim) l.sim.step(passed);
+    l.bench.tick(l.bench.now + passed);
   }
-  // Boards appear by themselves after the cable or power has been moved.
-  if (serial?.gateway && !bench.busy && !scanUntil && now - lastSearch > 2500) {
+  if (scanUntil && clock() >= scanUntil) {
+    scanUntil = 0;
+    for (const l of used()) {
+      const found = l.bench.ids.filter((i) => readyOn(l, i)).length;
+      log(
+        busName(l.route) + ' taraması tamamlandı · ' + found + ' / ' + size + ' düğüm aktif.',
+        found === size ? 'ok' : 'warn',
+      );
+    }
+  }
+  // Boards appear by themselves after a cable or the power has been connected.
+  if (serial?.gateway && !busy() && !scanUntil && now - lastSearch > 2500) {
     lastSearch = now;
-    if (bench.ids.some((i) => !bench.visible(i)))
-      bench.send(request(OP.SCAN, { route: num('route') }));
+    for (const l of used())
+      if (l.bench.ids.some((i) => !l.bench.visible(i))) l.bench.command(OP.SCAN, { route: l.route });
   }
   if (now - lastPaint > 160) {
     paint();

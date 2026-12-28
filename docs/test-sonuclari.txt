@@ -1,26 +1,18 @@
-CAN FD Lab 3.0  /  caf19f8
+CAN FD Lab 3.3
 
 PASS node: 75 payload configurations, CRC-32, replay, 200 message-loss cases, 1,000,000 frames
 PASS bridge: framing, resynchronization, local stop and custom payload
+PASS periodic schedule: 1..1000 Hz, 4 million time steps, wrap and overrun
 PASS 40 nodes, 100000 frames, loss, gateway timeout, health, route guards
 PASS coordinator: rates, all-ready, stop, reset, fault latching, serial delays, stale data, custom payload
 PASS 195 sessions, every network size 2..40 at 115200 8N1, modeled UART queue peaks [bytes] PC->board 415, board->PC 209
-Ran 4 tests in 0.753s
-PASS node: 75 payload configurations, CRC-32, replay, 200 message-loss cases, 1,000,000 frames
-PASS bridge: framing, resynchronization, local stop and custom payload
-Ran 19 tests in 0.619s
-Peak observed stack writes: 528 bytes
-PASS all 80 Intel HEX reset vectors to first poll, FPU, RAM, profiles and gateway selection
-PASS FDCAN1 2 Mbit/s N01 -> N02, 3 x 64 bytes, 2 READY + STOPPED
-PASS FDCAN1 2 Mbit/s N02 -> N01, 3 x 64 bytes, 2 READY + STOPPED
-PASS FDCAN1 5 Mbit/s N01 -> N02, 3 x 64 bytes, 2 READY + STOPPED
-PASS FDCAN1 5 Mbit/s N02 -> N01, 3 x 64 bytes, 2 READY + STOPPED
-PASS FDCAN1 8 Mbit/s N01 -> N02, 3 x 64 bytes, 2 READY + STOPPED
-PASS FDCAN1 8 Mbit/s N02 -> N01, 3 x 64 bytes, 2 READY + STOPPED
-PASS FDCAN2 2 Mbit/s N01 -> N02, 3 x 64 bytes, 2 READY + STOPPED
-PASS FDCAN2 2 Mbit/s N02 -> N01, 3 x 64 bytes, 2 READY + STOPPED
-PASS FDCAN2 5 Mbit/s N01 -> N02, 3 x 64 bytes, 2 READY + STOPPED
-PASS FDCAN2 5 Mbit/s N02 -> N01, 3 x 64 bytes, 2 READY + STOPPED
+Ran 4 tests in 1.270s
+OK
+PASS periodic source exports, IAR workspaces and HEX files
+Ran 33 tests in 14.435s
+OK
+Peak observed stack writes: 676 bytes
+PASS all 120 Intel HEX reset vectors to first poll, FPU, RAM, profiles and gateway selection
 PASS FDCAN1 2 Mbit/s N01 -> N40, 3 x 64 bytes, 40 READY + STOPPED
 PASS FDCAN1 2 Mbit/s N40 -> N01, 3 x 64 bytes, 40 READY + STOPPED
 PASS FDCAN1 2 Mbit/s N17 -> N32, 3 x 64 bytes, 40 READY + STOPPED
@@ -36,11 +28,18 @@ PASS FDCAN2 2 Mbit/s N17 -> N32, 3 x 64 bytes, 40 READY + STOPPED
 PASS FDCAN2 5 Mbit/s N01 -> N40, 3 x 64 bytes, 40 READY + STOPPED
 PASS FDCAN2 5 Mbit/s N40 -> N01, 3 x 64 bytes, 40 READY + STOPPED
 PASS FDCAN2 5 Mbit/s N17 -> N32, 3 x 64 bytes, 40 READY + STOPPED
+PASS FDCAN1 2 Mbit/s N01 -> N02, 3 x 64 bytes, 2 READY + STOPPED
+PASS FDCAN1 2 Mbit/s N02 -> N01, 3 x 64 bytes, 2 READY + STOPPED
+PASS FDCAN1 5 Mbit/s N01 -> N02, 3 x 64 bytes, 2 READY + STOPPED
+PASS FDCAN1 5 Mbit/s N02 -> N01, 3 x 64 bytes, 2 READY + STOPPED
+PASS FDCAN1 8 Mbit/s N01 -> N02, 3 x 64 bytes, 2 READY + STOPPED
+PASS FDCAN1 8 Mbit/s N02 -> N01, 3 x 64 bytes, 2 READY + STOPPED
+PASS FDCAN2 2 Mbit/s N01 -> N02, 3 x 64 bytes, 2 READY + STOPPED
+PASS FDCAN2 2 Mbit/s N02 -> N01, 3 x 64 bytes, 2 READY + STOPPED
+PASS FDCAN2 5 Mbit/s N01 -> N02, 3 x 64 bytes, 2 READY + STOPPED
+PASS FDCAN2 5 Mbit/s N02 -> N01, 3 x 64 bytes, 2 READY + STOPPED
 PASS FDCAN1: 4680 sessions, all 1560 directed pairs at 2/5/8 Mbit/s
 PASS FDCAN2: 3120 sessions, all 1560 directed pairs at 2/5 Mbit/s
-PASS bundled panel: selection, reports, recovery, stop, loss, viewports, simulated serial disconnect
-PASS random pair, manual HEX, trace bytes, exports, rescan and Bus-Off indicators
-PASS wrong UART4 nonce with valid status stream: controls locked, no CAN commands
 PASS ST-LINK FDCAN1 2 Mbit/s N1 -> N2, 20 x 64 bytes verified by target and seen in trace, 2 boards
 PASS ST-LINK FDCAN1 2 Mbit/s N2 -> N1, 20 x 64 bytes verified by target and seen in trace, 2 boards
 PASS ST-LINK FDCAN1 5 Mbit/s N1 -> N2, 20 x 64 bytes verified by target and seen in trace, 2 boards
@@ -57,18 +56,59 @@ PASS ST-LINK FDCAN2 5 Mbit/s N2 -> N1, 20 x 64 bytes verified by target and seen
 PASS ST-LINK FDCAN2 2 Mbit/s N1 -> N2, 600 x 7 bytes verified by target and seen in trace, 2 boards
 PASS ST-LINK FDCAN2 2 Mbit/s N1 -> N3, 5 x 64 bytes verified by target and seen in trace, 40 boards
 PASS ST-LINK FDCAN2 5 Mbit/s N3 -> N5, 5 x 64 bytes verified by target and seen in trace, 40 boards
+PASS FDCAN1 8 + FDCAN2 5 Mbit/s together, N1 -> N3, 40 boards
+PASS FDCAN1 8 + FDCAN2 5 Mbit/s together, N3 -> N5, 40 boards
+PASS FDCAN2 open and Bus-Off, FDCAN1 8 Mbit/s without loss
+PASS FDCAN2 pulled during the test: it reports a failure, FDCAN1 delivers 1500 / 1500
+PASS FDCAN2 plugged in again, both work without a reset
+PASS N02 power-cycled, both work again
+PASS FDCAN1 open and Bus-Off, FDCAN2 5 Mbit/s without loss
+PASS FDCAN1 pulled during the test: it reports a failure, FDCAN2 delivers 1500 / 1500
+PASS FDCAN1 plugged in again, both work without a reset
+PASS N02 power-cycled, both work again
+PASS FDCAN1 2 + FDCAN2 2 Mbit/s together, N1 -> N3, 3 boards
+PASS FDCAN1 2 + FDCAN2 2 Mbit/s together, N2 -> N1, 3 boards
+PASS FDCAN1 2 + FDCAN2 2 Mbit/s together, N3 -> N2, 3 boards
+PASS FDCAN1 5 + FDCAN2 5 Mbit/s together, N1 -> N3, 3 boards
+PASS FDCAN1 5 + FDCAN2 5 Mbit/s together, N2 -> N1, 3 boards
+PASS FDCAN1 5 + FDCAN2 5 Mbit/s together, N3 -> N2, 3 boards
+PASS FDCAN1 8 + FDCAN2 5 Mbit/s together, N1 -> N3, 3 boards
+PASS FDCAN1 8 + FDCAN2 5 Mbit/s together, N2 -> N1, 3 boards
+PASS FDCAN1 8 + FDCAN2 5 Mbit/s together, N3 -> N2, 3 boards
+PASS FDCAN1 8 + FDCAN2 2 Mbit/s together, N1 -> N3, 3 boards
+PASS FDCAN1 8 + FDCAN2 2 Mbit/s together, N2 -> N1, 3 boards
+PASS FDCAN1 8 + FDCAN2 2 Mbit/s together, N3 -> N2, 3 boards
+PASS FDCAN1 2 + FDCAN2 5 Mbit/s together, N1 -> N3, 3 boards
+PASS FDCAN1 2 + FDCAN2 5 Mbit/s together, N2 -> N1, 3 boards
+PASS FDCAN1 2 + FDCAN2 5 Mbit/s together, N3 -> N2, 3 boards
+PASS 1 byte packets on both buses
+PASS 2 byte packets on both buses
+PASS 3 byte packets on both buses
+PASS 4 byte packets on both buses
+PASS 5 byte packets on both buses
+PASS 6 byte packets on both buses
+PASS 7 byte packets on both buses
+PASS 8 byte packets on both buses
+PASS 12 byte packets on both buses
+PASS 16 byte packets on both buses
+PASS 20 byte packets on both buses
+PASS 24 byte packets on both buses
+PASS 32 byte packets on both buses
+PASS 48 byte packets on both buses
+PASS 64 byte packets on both buses
+PASS both buses in one test, missing cable and Bus-Off stay on their own bus
+PASS random pair, manual HEX, trace bytes, exports, rescan and Bus-Off indicators
+PASS bundled panel: selection, reports, recovery, stop, loss, viewports, simulated serial disconnect
 PASS ST-LINK: refusals explained, live bus trace, 2 and 8 Mbit/s runs, unplug and reconnect
-PASS WebUSB is available to the panel opened as a local file
-PASS FDCAN1 2 Mbit/s N1 -> N3
-PASS FDCAN1 5 Mbit/s N1 -> N3
-PASS FDCAN1 8 Mbit/s N1 -> N3
-PASS FDCAN1 8 Mbit/s N2 -> N1
-PASS live move to FDCAN2 after Bus-Off, no reset or reflash
-PASS FDCAN2 2 Mbit/s N3 -> N1
-PASS FDCAN2 5 Mbit/s N3 -> N1
-PASS FDCAN1 2 Mbit/s N1 -> N2
-PASS cable pulled during a test, reported, next connector works
-PASS FDCAN1 5 Mbit/s N2 -> N3
-PASS FDCAN2 5 Mbit/s N1 -> N3
-PASS boards power-cycled while moving the cable
-PASS all 120 Intel HEX reset vectors to first poll, FPU, RAM, profiles and gateway selection
+PASS wrong UART4 nonce with valid status stream: controls locked, no CAN commands
+PASS one click, FDCAN1 8 + FDCAN2 5 Mbit/s, N1 -> N3, 64 bytes, 40 / 40 twice
+PASS one click, FDCAN1 2 + FDCAN2 5 Mbit/s, N3 -> N2, 12 bytes, 40 / 40 twice
+PASS one click, FDCAN1 5 + FDCAN2 2 Mbit/s, N2 -> N1, 1 bytes, 40 / 40 twice
+PASS FDCAN2 unplugged and Bus-Off, FDCAN1 100 / 100
+PASS FDCAN2 pulled while sending, FDCAN1 600 / 600, then both again after one scan
+PASS each bus alone
+PASS FDCAN1 2 Mbit/s, 100 Hz, 64 B, ID 0x101, 0x55: 100 TX/RX, rollover, late/cancelled/stuck TX, malformed RX, Bus-Off
+PASS FDCAN1 5 Mbit/s, 100 Hz, 64 B, ID 0x101, 0x55: 100 TX/RX, rollover, late/cancelled/stuck TX, malformed RX, Bus-Off
+PASS FDCAN1 8 Mbit/s, 100 Hz, 64 B, ID 0x101, 0x55: 100 TX/RX, rollover, late/cancelled/stuck TX, malformed RX, Bus-Off
+PASS FDCAN2 2 Mbit/s, 100 Hz, 64 B, ID 0x101, 0x55: 100 TX/RX, rollover, late/cancelled/stuck TX, malformed RX, Bus-Off
+PASS FDCAN2 5 Mbit/s, 100 Hz, 64 B, ID 0x101, 0x55: 100 TX/RX, rollover, late/cancelled/stuck TX, malformed RX, Bus-Off

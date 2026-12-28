@@ -1,8 +1,10 @@
-# CAN FD Lab 3.2
+# CAN FD Lab 3.3
 
-STM32H753VIT6 kartları için Türkçe test paneli, ağ geçidi ve düğüm yazılımı. Simülasyon çevrimdışı çalışır. N01 üzerinde UART4, N02–N40 üzerinde FDCAN komut alıcısı çalışır. Tüm kartlar test kaynağı veya hedefi olabilir. Hazır sürüm [adres planına](docs/adresler.csv) göre iki ayrı klasörde 40’ar adet Intel HEX içerir. [Kartlara yükleme ve bağlantı](docs/ilk-kurulum.md) ile [yazılım doğrulama raporu](docs/dogrulama.md) ilk başvuru belgeleridir.
+STM32H753VIT6 kartları için Türkçe test paneli, ağ geçidi ve düğüm yazılımı. Simülasyon çevrimdışı çalışır. N01 üzerinde UART4, N02–N40 üzerinde FDCAN komut alıcısı çalışır. Tüm kartlar test kaynağı veya hedefi olabilir. Hazır sürüm [adres planına](docs/adresler.csv) göre üç ayrı klasörde 40’ar adet Intel HEX içerir. Bir klasördeki dosyalar yalnızca kart numarası ve geçit bayrağında ayrılır. [Kartlara yükleme ve bağlantı](docs/ilk-kurulum.md) ile [yazılım doğrulama raporu](docs/dogrulama.md) ilk başvuru belgeleridir.
 
-**Tek yazılımla iki konnektör**  `FDCAN1-2` klasöründeki dosyalar iki konnektörü de dinler. Kabloyu taşıyıp kanalı panelden seç. [Adımlar](docs/ilk-kurulum.md).
+**İki kanal aynı testte**  `FDCAN1-2` klasöründeki dosyalarla tek komut FDCAN1 ve FDCAN2’yi birlikte çalıştırır. Hızları ayrı seçilir. Birinin kablosuz kalması veya Bus-Off durumu diğerini etkilemez. [Adımlar](docs/ilk-kurulum.md).
+
+**Debian ve Pardus**  Chromium, USB izni ve yükleme komutları [Linux kılavuzunda](docs/linux.md).
 
 **ST-LINK bağlantısı**  Panel, N01’e programlama konnektöründeki ST-LINK/V2 üzerinden bağlanabilir ve gerçek CAN çerçevelerini gösterir. [Bağlantı adımları](docs/board.md#n01-geçidinin-st-link-bağlantısı).
 
@@ -13,17 +15,17 @@ Panel olmadan iki kart arasında sabit aralıklarla veri göndermek için [periy
 ## Simülasyonda ilk deneme
 
 1. ZIP’i aç. Paketteki **CAN-FD-Lab-v3.html** dosyasını bilgisayarda Chrome veya Edge ile aç. Kaynak koddan çalışıyorsan `panel/index.html` de aynı arayüzü açar.
-2. Üstte **Simülasyon**, ağda **40 / 40 aktif** yazdığını kontrol et. İlk sanal düğüm aynı zamanda ağ geçididir.
-3. **FDCAN1 · TCAN1472** seç. Düğüm 05’i kaynak, 37’yi hedef yap. Düğüm kutularına tıklayarak da seçim yapabilirsin. **Rastgele düğüm çifti seç** o anda aktif iki farklı kartı seçer. Her test boyunca kaynak ve hedef sabit kalır.
-4. **5 Mbit/s**, **64 bayt**, **Özel HEX**, **10.000 paket** ve **1000 µs** seç. İlk denemede hazır baytları kullanabilirsin. **Testi başlat** düğmesine bas. Simülasyonda varsayılan koşullarda 10.000 geçerli RX ve sıfır kayıp beklenir. Hazırlık ve son durum yanıtları gönderim süresine eklenir.
+2. Üstte **Simülasyon**, ağda **FDCAN1 40/40 · FDCAN2 40/40** yazdığını kontrol et. İlk sanal düğüm aynı zamanda ağ geçididir.
+3. **Kanal** menüsünden **FDCAN1 + FDCAN2 · Birlikte** seç. Düğüm 05’i kaynak, 37’yi hedef yap. Düğüm kutularına tıklayarak da seçim yapabilirsin. **Rastgele düğüm çifti seç** o anda aktif iki farklı kartı seçer. Her test boyunca kaynak ve hedef sabit kalır.
+4. İki kanal için de **5 Mbit/s**, ardından **64 bayt**, **Özel HEX**, **10.000 paket** ve **1000 µs** seç. İlk denemede hazır baytları kullanabilirsin. **Testi başlat** düğmesine bas. Simülasyonda varsayılan koşullarda her kanalda 10.000 geçerli RX ve sıfır kayıp beklenir. Hazırlık ve son durum yanıtları gönderim süresine eklenir.
 5. Sayaçların sağındaki ayrıntı simgesine tıkla. **Test geçmişi** üzerinden tek testi veya tüm sonuçları CSV olarak indir. Tarayıcı izin verirse son 100 sonuç özel HEX içeriğiyle birlikte yerel olarak saklanır.
 
-Hata senaryosu için **Simülasyon** menüsünde her 10 paketten birini düşür. Aynı testte 9.000 geçerli RX ve 1.000 kayıp beklenir. Bir düğüme tıklayıp **Çevrimdışı yap** seçeneğini de deneyebilirsin. Beklenen bir düğüm yoksa yeni test başlayamaz. **Ağı sıfırla** simülasyonda bütün kartları yeniden başlatır ve yapay kaybı kaldırır.
+Hata senaryosu için **Simülasyon** menüsünde her 10 paketten birini düşür. Aynı testte 9.000 geçerli RX ve 1.000 kayıp beklenir. Bir düğüme tıklayıp **Çevrimdışı yap** seçeneğini de deneyebilirsin. Beklenen bir düğüm yoksa o kanalda yeni test başlayamaz. **Kablosu takılı olmayan kanal** seçeneği tek kanalın çalışmaya devam ettiğini gösterir. **Ağı sıfırla** simülasyonda bütün kartları yeniden başlatır ve yapay kaybı kaldırır.
 
 ## Ölçüm ekranı
 
 - **Mesaj üreteci** bölümünde 8 bayt seçip `DE AD BE EF 01 23 45 67` yazabilirsin. Boşluksuz yazım ve `0x` öneki kabul edilir. Seçilen boyla uyuşmayan veya geçersiz HEX dizisi testi engeller. Zar simgesi tek bir rastgele yük üretir. Özel HEX her pakette aynı baytları gönderir. Her paket için farklı veri istiyorsan **Sözde rastgele** desenini seç.
-- **Bit önizleme** ilk paketin veri alanını sekizer bayt gösterir. Zaman ekseni seçili veri hızından hesaplanır. Bit doldurma, başlık, CRC ve fiziksel gerilimler bu önizlemede yer almaz. **Paket akışı** kaynak ve hedefin durum raporlarından ayrı ayrı hesaplanır. Test sürerken son raporların zamanları farklı olabildiği için TX ile RX arasında geçici fark olabilir.
+- **Bit önizleme** ilk paketin veri alanını sekizer bayt gösterir. Zaman ekseni seçili veri hızından hesaplanır. Bit doldurma, başlık, CRC ve fiziksel gerilimler bu önizlemede yer almaz. **Paket akışı** kaynak ve hedefin durum raporlarından ayrı ayrı hesaplanır. Test sürerken son raporların zamanları farklı olabildiği için TX ile RX arasında geçici fark olabilir. Grafik, sayaç satırlarından veya üstteki düğmelerden seçilen kanalı gösterir.
 - **Mesaj izleme** simülasyonda sanal CAN çerçevelerini gösterir. Satırı açarak tüm veriyi incele. CAN ID veya `N05` gibi düğüm adıyla ara. **Test verisi** ve **Kayıplar** filtreleri son testi kapsar. **Tüm mesajlar** önceki oturumları da içerebilir. Kaydırma veya duraklatma düğmesi görünümü dondurur. Test tamamlandığında ekran son kayıtları tutar. Oynat simgesi canlı takibe döner.
 - Mesaj tablosu en yeni 5.000 çerçeveyi saklar. İzleme CSV’si filtreye uyan tampon içeriğini eskiden yeniye verir. Uzun testlerde bütün paketleri kapsamayabilir. **Sonucu indir** tüm testin son sayaçlarını verir. **Olay günlüğü** komut akışını ve uyarıları gösterir.
 - ST-LINK bağlantısında tablo, N01’in hatta gördüğü gerçek CAN çerçevelerini N01’in zaman damgasıyla gösterir. UART4 bağlantısında panel yalnızca geçit protokolünün komut ve durum mesajlarını görür. Zaman damgaları PC tarafındadır. Ham CAN trafiği kaydı için ayrı bir dinleme arayüzü gerekir. Panel anahtarı veya fiziksel bağlantıyı değiştiremez.
@@ -66,7 +68,7 @@ sequenceDiagram
 ```
 
 - Panel, 1’den başlayan ardışık adresleri bekler. Beklenen kart sayısı 2–40 arasında seçilir. Her ağda bir geçit bulunur ve o kart da kaynak veya hedef olabilir. Tarama yalnızca protokolü çalıştıran, adresi atanmış kartları gösterir. Hatta sessiz kalan veya başka bir protokol kullanan cihazları keşfedemez.
-- Nominal hız 500 kbit/s olarak sabit tutulur. Yönetim mesajlarında BRS kapalıdır. Veri fazı tüm ağa tek seferde uygulanır. Aynı anda bir kaynak gönderir. CAN yayın ortamında bütün kartlar çerçeveyi görebilir. Sadece oturumda seçilen hedef veriyi doğrulayıp sayar.
+- Nominal hız 500 kbit/s olarak sabit tutulur. Yönetim mesajlarında BRS kapalıdır. Veri fazı bir kanaldaki tüm kartlara tek seferde uygulanır. Her kanalda aynı anda bir kaynak gönderir. CAN yayın ortamında bütün kartlar çerçeveyi görebilir. Sadece oturumda seçilen hedef veriyi doğrulayıp sayar.
 - Panel sekmesini ön planda tut. Düğümler 2,5 saniye boyunca geçerli devam komutu almazsa testi keser. Bağlantı kopması, adres çakışması veya eksik son yanıt durumunda sonuç doğrulanmış kabul edilmez. Fiziksel Bus-Off veya donanım hatası kartı beklemeye alabilir.
 - Kaynak, 1–1.000.000 paket arasında gönderim yapabilir. Aralık 500 µs ile 1 s arasındadır. Desteklenen CAN FD veri boyları 1–8, 12, 16, 20, 24, 32, 48 ve 64 bayttır. Özel HEX, artan sayaç, sabit 0x55, sabit 0xAA ve oturum numarasına bağlı sözde rastgele desenler desteklenir. Özel HEX için geçitte ve tüm kartlarda bu sürümdeki komut yazılımı gerekir. CAN kimlikleri protokole ayrılmıştır.
 - TX sayacı kuyruğa kabul edilen paketleri, RX sayacı hedefte doğrulanmış sıralı paketleri gösterir. CAN ACK bilgisi alıcı teyidi yerine kullanılmaz. Kayıp, duruş onaylarından sonra TX − RX olarak hesaplanır. Tekrar ve bozuk paketler ayrıca raporlanır. Otomatik CAN tekrarları hat üzerindeki bazı hataları gizleyebilir. TEC ve REC gözlenen tepe değerleridir.
@@ -87,7 +89,7 @@ TCAN3413 yolu için 8 Mbit/s seçeneği parça ve hat doğrulamasına kadar kapa
 
 1. [Hazır adresli HEX dosyaları](docs/build.md) için UID girilmez. Kaynaktan derlemede `Core/Inc/bench_config.h` dosyasında adres 0 varsayılır. Bu ayar envanteri olmayan kartı sessiz tutar. IAR ile sabit adres kullanacaksan projeye `BENCH_FIXED_ADDRESS=17`, `BENCH_FIXED_ROUTE=1`, `BENCH_USE_INVENTORY=0` gibi tanımları ver. 1 adresi otomatik olarak geçittir.
 2. N01’e [UART4 bağlantısını](docs/board.md) yaptıktan sonra **Seri porta bağlan** ile portu seç. Panelde profil geçitten okunur. **Adresler** ekranı adres, rol, durum CAN kimliği ve UID’yi gösterir. Beklenen kartların tümü doğrulandığında **UID listesini indir** komutu `tools/inventory.py` ile uyumlu özel envanteri üretir. Bu dosyayı herkese açık depoya yükleme.
-3. Hızı, kaynak ve hedefi, periyodu ve veriyi panelden değiştirebilirsin. FDCAN kanalını değiştirmek için her kartın yeni profile ait yazılımı ve seçici konumu birlikte değiştirilir. Hattaki tüm kartlar aynı yazılım sürümünü kullanmalıdır. Seri bağlantı ve test ağı yalnızca güvenilir cihazlarla kullanılmalıdır.
+3. Hızı, kaynak ve hedefi, periyodu ve veriyi panelden değiştirebilirsin. `FDCAN1-2` yazılımında kanal seçimi de paneldendir. Tek kanallı yazılımda kanal değiştirmek için her kartın yazılımı ve seçici konumu birlikte değiştirilir. Hattaki tüm kartlar aynı yazılım sürümünü kullanmalıdır. Seri bağlantı ve test ağı yalnızca güvenilir cihazlarla kullanılmalıdır.
 
 ## Kod ve kontroller
 

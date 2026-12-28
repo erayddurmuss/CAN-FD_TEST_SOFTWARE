@@ -1,5 +1,5 @@
 /* STM32H753VIT6 board port. The generated peripherals are stopped until
- * commissioning. Only the selected physical route can be active. */
+ * commissioning. Route 0 runs both FDCAN connectors side by side. */
 #include "bench_board.h"
 #include "bench_config.h"
 #include "bench_bridge.h"
@@ -37,20 +37,30 @@ volatile BenchBoardConfig bench_board_config = {
     BENCH_FIXED_ADDRESS, BENCH_FIXED_ROUTE, BENCH_FIXED_ADDRESS == 1
 };
 volatile enum BenchBoardState bench_board_state;
-static BenchBridge bridge;
-static BenchPort port;
 static bool gateway;
-/* At most one native port can be open. Track pending data, including the
- * last queued frame which may still be pending after the node reaches DONE. */
-static uint32_t data_pending, data_since[8];
 
-/* Route 0: both connectors are open and one is active at a time. Moving the
- * cable must never need a reset, so port errors only end the current test. */
+/* One connector with its controller, protocol node, commands and errors.
+ * With route 0 two of them run side by side in the same loop. They share only
+ * the clock and the PC link, and neither ever waits for the other's bus. */
+#define COMMANDS 16u /* A 64-byte upload, PREPARE, START and spare. */
+typedef struct {
+    FDCAN_HandleTypeDef *h;
+    BenchBridge bridge; /* Other boards use only its node. */
+    /* Pending data frames, including the last queued one, which may still be
+     * pending after the node reaches DONE. */
+    uint32_t data_pending, data_since[8];
+    /* The rest is used with route 0 only. */
+    bool linked;        /* Other boards stay silent until N01 is heard. */
+    bool was_off;       /* Reported until a frame gets through again. */
+    uint32_t restarted;
+    uint8_t command[COMMANDS][BENCH_CMD_LEN];
+    uint8_t first, waiting;
+    uint32_t command_mask, command_since; /* Command in the TX FIFO */
+} Channel;
+static Channel channels[2];
 static bool dual;
-static bool linked;      /* Peers stay silent until the gateway is heard. */
-static uint8_t active;   /* 1 or 2 */
-static uint8_t port_rate[2];
-static uint32_t restarted[2];
+static Channel *uart_lane; /* UART4 is too slow for the status of two buses. */
+static BenchPort port;     /* The only port of a single-route board. */
 
 __weak bool bench_board_open_external(uint8_t route, BenchPort *p)
 {
@@ -61,7 +71,7 @@ __weak bool bench_board_open_external(uint8_t route, BenchPort *p)
 
 static void serial_sink(void *ctx, const char *bytes, uint16_t len)
 {
-    (void)ctx;
+    if (dual && !bench_swd_active() && bytes[0] != 'G' && ctx != uart_lane) return;
     bench_board_serial_write(bytes, len);
 }
 
@@ -132,16 +142,23 @@ static bool setup_clock(void)
     return true;
 }
 
+static uint8_t route_of(const Channel *c)
+{
+    return c->h == &hfdcan1 ? 1u : 2u;
+}
+
+/* Drops data and status. A command in the FIFO still has to go out. */
 static void fd_abort(void *ctx)
 {
-    FDCAN_HandleTypeDef *h = ctx;
-    (void)HAL_FDCAN_AbortTxRequest(h, h->Instance->TXBRP | data_pending);
-    data_pending = 0;
+    Channel *c = ctx;
+    (void)HAL_FDCAN_AbortTxRequest(c->h, (c->h->Instance->TXBRP | c->data_pending) & ~c->command_mask);
+    c->data_pending = 0;
 }
 
 static bool fd_rate(void *ctx, uint8_t rate)
 {
-    FDCAN_HandleTypeDef *h = ctx;
+    Channel *c = ctx;
+    FDCAN_HandleTypeDef *h = c->h;
     /* Single foreground caller. Keep the full HAL profile off the 1 KiB
      * IAR stack, including when PREPARE arrives through the serial gateway. */
     static FDCAN_InitTypeDef cfg;
@@ -168,7 +185,7 @@ static bool fd_rate(void *ctx, uint8_t rate)
         /* A management command is confirmed on the wire before its local
          * execution. Pending old status frames may now be discarded. */
         if (h->Instance->PSR & FDCAN_PSR_BO) return false;
-        fd_abort(h);
+        fd_abort(c);
         /* Do not clear message RAM (including queued RX) for the same rate. */
         if (h->Init.DataTimeSeg1 == cfg.DataTimeSeg1) return true;
 
@@ -214,9 +231,10 @@ static const uint8_t length_by_dlc[16] = {
      0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64
 };
 
-static int fd_send(void *ctx, const BenchFrame *frame)
+/* Returns the TX buffer in *mask. 1 = queued, 0 = FIFO full, -1 = error. */
+static int fd_queue(Channel *c, const BenchFrame *frame, uint32_t *mask)
 {
-    FDCAN_HandleTypeDef *h = ctx;
+    FDCAN_HandleTypeDef *h = c->h;
     FDCAN_TxHeaderTypeDef tx = {0};
     uint32_t dlc = 0;
     while (dlc < 16 && length_by_dlc[dlc] != frame->len) ++dlc;
@@ -233,16 +251,27 @@ static int fd_send(void *ctx, const BenchFrame *frame)
     tx.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
     if (HAL_FDCAN_AddMessageToTxFifoQ(h, &tx, frame->data) != HAL_OK) return -1;
 
-    uint32_t mask = HAL_FDCAN_GetLatestTxFifoQRequestBuffer(h);
-    if (!mask || mask > 0x80u) return -1; /* Eight TX FIFO entries. */
-    data_pending &= ~mask;
+    *mask = HAL_FDCAN_GetLatestTxFifoQRequestBuffer(h);
+    if (!*mask || *mask > 0x80u) return -1; /* Eight TX FIFO entries. */
+    c->data_pending &= ~*mask;
     if (frame->brs) {
-        data_since[__CLZ(__RBIT(mask))] = TIM2->CNT;
-        data_pending |= mask;
+        c->data_since[__CLZ(__RBIT(*mask))] = TIM2->CNT;
+        c->data_pending |= *mask;
     }
+    return 1;
+}
+
+static int fd_send(void *ctx, const BenchFrame *frame)
+{
+    Channel *c = ctx;
+    FDCAN_HandleTypeDef *h = c->h;
+    uint32_t mask;
+    int queued = fd_queue(c, frame, &mask);
+    if (queued != 1) return queued;
     if (frame->id == BENCH_CMD_ID) {
         /* Gateway commands only. A PREPARE can reinitialize this controller.
-         * Never lose the triggering frame by switching as soon as it queues. */
+         * Never lose the triggering frame by switching as soon as it queues.
+         * With two buses the wait is done by dual_commands instead. */
         uint32_t start_us = TIM2->CNT, start_ms = HAL_GetTick();
         while ((h->Instance->TXBRP & mask) || !(h->Instance->TXBTO & mask)) {
             if (TIM2->CNT - start_us >= 20000u || HAL_GetTick() - start_ms >= 21u ||
@@ -252,28 +281,29 @@ static int fd_send(void *ctx, const BenchFrame *frame)
             }
         }
     }
-    bench_swd_trace(frame, true, TIM2->CNT);
+    bench_swd_trace(frame, route_of(c), true, TIM2->CNT);
     return 1;
 }
 
 static int fd_receive(void *ctx, BenchFrame *frame)
 {
-    FDCAN_HandleTypeDef *h = ctx;
+    Channel *c = ctx;
     FDCAN_RxHeaderTypeDef rx;
-    if (!HAL_FDCAN_GetRxFifoFillLevel(h, FDCAN_RX_FIFO0)) return 0;
-    if (HAL_FDCAN_GetRxMessage(h, FDCAN_RX_FIFO0, &rx, frame->data) != HAL_OK) return -1;
+    if (!HAL_FDCAN_GetRxFifoFillLevel(c->h, FDCAN_RX_FIFO0)) return 0;
+    if (HAL_FDCAN_GetRxMessage(c->h, FDCAN_RX_FIFO0, &rx, frame->data) != HAL_OK) return -1;
     if (rx.IdType != FDCAN_EXTENDED_ID || rx.RxFrameType != FDCAN_DATA_FRAME ||
         rx.FDFormat != FDCAN_FD_CAN || rx.DataLength >= 16) return 0;
     frame->id = rx.Identifier;
     frame->len = length_by_dlc[rx.DataLength];
     frame->brs = rx.BitRateSwitch == FDCAN_BRS_ON;
-    bench_swd_trace(frame, false, TIM2->CNT);
+    bench_swd_trace(frame, route_of(c), false, TIM2->CNT);
     return 1;
 }
 
 static bool fd_health(void *ctx, uint8_t *tec, uint8_t *rec, bool *bus_off)
 {
-    FDCAN_HandleTypeDef *h = ctx;
+    Channel *c = ctx;
+    FDCAN_HandleTypeDef *h = c->h;
     FDCAN_ErrorCountersTypeDef counters;
     if (h->State != HAL_FDCAN_STATE_BUSY ||
         __HAL_FDCAN_GET_FLAG(h, FDCAN_FLAG_RX_FIFO0_MESSAGE_LOST) ||
@@ -283,144 +313,134 @@ static bool fd_health(void *ctx, uint8_t *tec, uint8_t *rec, bool *bus_off)
     *bus_off = (h->Instance->PSR & FDCAN_PSR_BO) != 0;
     /* TXBRP clear alone does not confirm transmission. Retain the watchdog
      * until TXBTO, even after the source has enqueued the last data frame. */
-    data_pending &= ~(h->Instance->TXBTO & ~h->Instance->TXBRP);
-    for (uint32_t flags = data_pending; flags && !*bus_off; flags &= flags - 1u) {
-        if (TIM2->CNT - data_since[__CLZ(__RBIT(flags))] >= 100000u) return false;
+    c->data_pending &= ~(h->Instance->TXBTO & ~h->Instance->TXBRP);
+    for (uint32_t flags = c->data_pending; flags && !*bus_off; flags &= flags - 1u) {
+        if (TIM2->CNT - c->data_since[__CLZ(__RBIT(flags))] >= 100000u) return false;
     }
     return true;
 }
 
-static FDCAN_HandleTypeDef *channel(uint8_t route)
+static void fault_node(BenchNode *n, uint8_t error)
 {
-    return route == 1u ? &hfdcan1 : &hfdcan2;
+    if (n->state == B_FAULT) return;
+    n->state = B_FAULT;
+    n->error = error;
+    n->status_pending = true;
 }
 
-static bool testing(void)
+/* Two buses. An error ends the test on its own bus only, and the controller
+ * is restarted so that an unplugged connector never needs a board reset. */
+static void dual_health(Channel *c)
 {
-    return bridge.node.state == B_READY || bridge.node.state == B_RUNNING;
+    BenchNode *n = &c->bridge.node;
+    FDCAN_HandleTypeDef *h = c->h;
+    uint8_t tec = 0, rec = 0;
+    bool bus_off;
+    const bool off = (h->Instance->PSR & FDCAN_PSR_BO) != 0;
+    const bool lost = __HAL_FDCAN_GET_FLAG(h, FDCAN_FLAG_RX_FIFO0_MESSAGE_LOST) != 0;
+    const bool busy = n->state == B_READY || n->state == B_RUNNING || c->data_pending;
+    const bool ok = fd_health(c, &tec, &rec, &bus_off);
+    /* Without a test there is nothing to fail. Only report the bus state. */
+    bench_health(n, tec, rec, off && busy);
+    c->was_off |= off;
+    n->bus_off = c->was_off;
+    if (busy && !ok)
+        fault_node(n, lost || h->State != HAL_FDCAN_STATE_BUSY ? B_IO : B_TRANSMIT);
+    if ((busy && !ok) || off) fd_abort(c);
+    if (lost) __HAL_FDCAN_CLEAR_FLAG(h, FDCAN_FLAG_RX_FIFO0_MESSAGE_LOST);
+    if ((off || h->State != HAL_FDCAN_STATE_BUSY) && TIM2->CNT - c->restarted >= 1000000u) {
+        /* The controller rejoins after 129 idle sequences on the bus. */
+        c->restarted = TIM2->CNT;
+        if (h->State != HAL_FDCAN_STATE_BUSY || HAL_FDCAN_Stop(h) == HAL_OK) {
+            h->State = HAL_FDCAN_STATE_READY;
+            (void)HAL_FDCAN_Start(h);
+        }
+    }
 }
 
-/* Leave the results of the other connector behind, as a RESET command does. */
-static void activate(uint8_t route)
+static void mark_working(Channel *c)
 {
-    BenchFrame reset = {.id = BENCH_CMD_ID, .len = BENCH_CMD_LEN};
-    port.abort_tx(port.io.ctx);
-    active = route;
-    port.io.ctx = channel(route);
-    bridge.node.route = route;
-    bridge.node.rate = port_rate[route - 1u];
-    bridge.node.bus_off = 0;
-    reset.data[0] = B_RESET;
-    reset.data[7] = 1;
-    bench_receive(&bridge.node, &reset, TIM2->CNT);
-}
-
-static bool is_scan(const BenchFrame *f)
-{
-    return f->id == BENCH_CMD_ID && f->len == BENCH_CMD_LEN && !f->brs &&
-           f->data[0] == B_SCAN && f->data[7] == 1u;
+    c->was_off = false;
+    c->bridge.node.bus_off = 0;
 }
 
 static int dual_send(void *ctx, const BenchFrame *frame)
 {
-    (void)ctx;
-    /* The panel names the connector in the route byte of SCAN. */
-    if (gateway && is_scan(frame) && !testing() && frame->data[6] != active &&
-        (frame->data[6] == 1u || frame->data[6] == 2u)) activate(frame->data[6]);
-    FDCAN_HandleTypeDef *h = channel(active);
-    if (frame->brs || frame->id == BENCH_CMD_ID) return fd_send(h, frame);
-    if (!linked) return 1;
+    Channel *c = ctx;
+    if (frame->id == BENCH_CMD_ID) {
+        uart_lane = c;
+        if (c->waiting == COMMANDS) return 0;
+        uint8_t *slot = c->command[(c->first + c->waiting++) % COMMANDS];
+        for (unsigned i = 0; i < BENCH_CMD_LEN; ++i) slot[i] = frame->data[i];
+        return BRIDGE_QUEUED;
+    }
+    if (frame->brs) return fd_send(c, frame);
+    if (!c->linked) return 1;
     /* Nobody acknowledges on an open connector. Drop the stale report. */
-    if (!data_pending && h->Instance->TXBRP) fd_abort(h);
-    (void)fd_send(h, frame);
+    if (!c->data_pending && c->h->Instance->TXBRP) fd_abort(c);
+    (void)fd_send(c, frame);
     return 1;
 }
 
-static bool dual_rate(void *ctx, uint8_t rate)
+/* Sends one command at a time and checks on it in each loop. The gateway
+ * obeys a command after the bus has confirmed it, as fd_send does. */
+static void dual_commands(Channel *c)
 {
-    (void)ctx;
-    if (!fd_rate(channel(active), rate)) return false;
-    port_rate[active - 1u] = rate;
-    return true;
+    FDCAN_HandleTypeDef *h = c->h;
+    if (!c->waiting) return;
+    BenchFrame frame = {.id = BENCH_CMD_ID, .len = BENCH_CMD_LEN};
+    for (unsigned i = 0; i < BENCH_CMD_LEN; ++i) frame.data[i] = c->command[c->first][i];
+
+    bool sent = false, failed = false;
+    if (!c->command_mask) {
+        uint32_t mask = 0;
+        const int queued = fd_queue(c, &frame, &mask);
+        if (queued == 1) {
+            c->command_mask = mask;
+            c->command_since = TIM2->CNT;
+        } else if (queued < 0 || c->data_pending == 0) {
+            /* A FIFO full of test data drains or fails by its own watchdog. */
+            failed = true;
+        }
+    } else {
+        sent = !(h->Instance->TXBRP & c->command_mask) && (h->Instance->TXBTO & c->command_mask);
+        failed = !sent && (TIM2->CNT - c->command_since >= 20000u ||
+                           h->State != HAL_FDCAN_STATE_BUSY || (h->Instance->PSR & FDCAN_PSR_BO));
+        if (failed) (void)HAL_FDCAN_AbortTxRequest(h, c->command_mask);
+    }
+    if (!sent && !failed) return;
+    c->command_mask = 0;
+    c->first = (uint8_t)((c->first + 1u) % COMMANDS);
+    --c->waiting;
+    if (sent) {
+        mark_working(c);
+        bench_swd_trace(&frame, route_of(c), true, TIM2->CNT);
+    }
+    bridge_sent(&c->bridge, &frame, sent, TIM2->CNT);
 }
 
-static void dual_health(void)
+static void dual_receive(Channel *c)
 {
-    const uint32_t now = TIM2->CNT;
-    for (uint8_t route = 1; route <= 2u; ++route) {
-        FDCAN_HandleTypeDef *h = channel(route);
-        const bool off = (h->Instance->PSR & FDCAN_PSR_BO) != 0;
-        const bool lost = __HAL_FDCAN_GET_FLAG(h, FDCAN_FLAG_RX_FIFO0_MESSAGE_LOST) != 0;
-        if (route == active) {
-            uint8_t tec = 0, rec = 0;
-            bool bus_off;
-            const bool waiting = data_pending != 0;
-            const bool ok = fd_health(h, &tec, &rec, &bus_off);
-            const bool busy = testing() || waiting;
-            bench_health(&bridge.node, tec, rec, off && (busy || bridge.node.error == B_BUS_OFF));
-            if (busy && !ok && bridge.node.state != B_FAULT) {
-                bridge.node.state = B_FAULT;
-                bridge.node.error = lost || h->State != HAL_FDCAN_STATE_BUSY ? B_IO : B_TRANSMIT;
-                bridge.node.status_pending = true;
-            }
-            if ((busy && !ok) || off) fd_abort(h);
-        }
-        if (lost) __HAL_FDCAN_CLEAR_FLAG(h, FDCAN_FLAG_RX_FIFO0_MESSAGE_LOST);
-        if ((off || h->State != HAL_FDCAN_STATE_BUSY) && now - restarted[route - 1u] >= 1000000u) {
-            /* The controller rejoins after 129 idle sequences on the bus. */
-            restarted[route - 1u] = now;
-            if (h->State != HAL_FDCAN_STATE_BUSY || HAL_FDCAN_Stop(h) == HAL_OK) {
-                h->State = HAL_FDCAN_STATE_READY;
-                (void)HAL_FDCAN_Start(h);
-            }
+    for (unsigned i = 0; i < 16u; ++i) {
+        BenchFrame frame;
+        if (fd_receive(c, &frame) <= 0) break;
+        mark_working(c);
+        if (gateway) {
+            bridge_receive(&c->bridge, &frame, TIM2->CNT);
+        } else {
+            if (frame.id == BENCH_CMD_ID) c->linked = true;
+            bench_receive(&c->bridge.node, &frame, TIM2->CNT);
         }
     }
-}
-
-static void dual_receive(void)
-{
-    for (uint8_t route = 1; route <= 2u; ++route) {
-        for (unsigned i = 0; i < 16u; ++i) {
-            BenchFrame frame;
-            if (fd_receive(channel(route), &frame) <= 0) break;
-            if (gateway) {
-                if (route == active) bridge_receive(&bridge, &frame, TIM2->CNT);
-                continue;
-            }
-            if (route != active) {
-                /* The gateway scans the connector the cable was moved to. */
-                if (!is_scan(&frame) || testing()) continue;
-                activate(route);
-            }
-            if (frame.id == BENCH_CMD_ID) linked = true;
-            bench_receive(&bridge.node, &frame, TIM2->CNT);
-        }
-    }
-}
-
-static bool open_dual(void)
-{
-    active = 1;
-    port_rate[0] = port_rate[1] = 2;
-    restarted[0] = restarted[1] = TIM2->CNT - 1000000u;
-    port.io.ctx = &hfdcan1;
-    port.io.send = fd_send;
-    port.io.set_rate = fd_rate;
-    port.abort_tx = fd_abort;
-    MODIFY_REG(GPIOD->OSPEEDR, GPIO_OSPEEDR_OSPEED1, GPIO_SPEED_FREQ_HIGH << GPIO_OSPEEDR_OSPEED1_Pos);
-    MODIFY_REG(GPIOB->OSPEEDR, GPIO_OSPEEDR_OSPEED13, GPIO_SPEED_FREQ_HIGH << GPIO_OSPEEDR_OSPEED13_Pos);
-    if (!fd_rate(&hfdcan1, 2) || !fd_rate(&hfdcan2, 2)) return false;
-    HAL_GPIO_WritePin(CAN1_STB_GPIO_Port, CAN1_STB_Pin, GPIO_PIN_RESET);
-    HAL_GPIO_WritePin(CAN2_STB_GPIO_Port, CAN2_STB_Pin, GPIO_PIN_RESET);
-    return true;
 }
 
 static bool open_port(uint8_t route)
 {
-    if (dual) return open_dual();
     if (route <= 2u) {
-        FDCAN_HandleTypeDef *h = (route == 1u) ? &hfdcan1 : &hfdcan2;
-        port.io.ctx = h;
+        Channel *c = &channels[route - 1u];
+        c->h = (route == 1u) ? &hfdcan1 : &hfdcan2;
+        c->restarted = TIM2->CNT - 1000000u;
+        port.io.ctx = c;
         port.io.send = fd_send;
         port.io.set_rate = fd_rate;
         port.receive = fd_receive;
@@ -432,7 +452,7 @@ static bool open_port(uint8_t route)
         } else {
             MODIFY_REG(GPIOB->OSPEEDR, GPIO_OSPEEDR_OSPEED13, GPIO_SPEED_FREQ_HIGH << GPIO_OSPEEDR_OSPEED13_Pos);
         }
-        if (!fd_rate(h, 2)) return false;
+        if (!fd_rate(c, 2)) return false;
     } else if (!bench_board_open_external(route, &port) || !port.io.send ||
                !port.io.set_rate || !port.receive || !port.health || !port.abort_tx) {
         return false;
@@ -481,20 +501,29 @@ static void commission(void)
         bench_board_state = BOARD_CLOCK_ERROR;
         return;
     }
+    /* Flash needs 4 wait states at 200 MHz. Two buses at 500 us need the cache. */
+    SCB_EnableICache();
     dual = cfg.route == 0;
-    if ((cfg.gateway && !bench_uart_open()) || !open_port(cfg.route)) {
+    uart_lane = &channels[0];
+    if ((cfg.gateway && !bench_uart_open()) ||
+        !(dual ? open_port(1) && open_port(2) : open_port(cfg.route))) {
         bench_board_state = BOARD_PORT_ERROR;
         return;
     }
 
     const uint32_t uid[3] = {HAL_GetUIDw0(), HAL_GetUIDw1(), HAL_GetUIDw2()};
     gateway = cfg.gateway != 0;
-    const uint8_t route = dual ? active : cfg.route;
-    const BenchIO io = dual ? (BenchIO){NULL, dual_send, dual_rate} : port.io;
-    bool ok = gateway ?
-        bridge_init(&bridge, cfg.address, (const uint8_t *)uid, route, io,
-                    serial_sink, NULL, TIM2->CNT) :
-        bench_init(&bridge.node, cfg.address, (const uint8_t *)uid, route, io, TIM2->CNT);
+    bool ok = true;
+    for (uint8_t i = 0; ok && i < (dual ? 2u : 1u); ++i) {
+        Channel *c = &channels[i];
+        const uint8_t route = dual ? (uint8_t)(i + 1u) : cfg.route;
+        const BenchIO io = dual ? (BenchIO){c, dual_send, fd_rate} : port.io;
+        ok = gateway ?
+            bridge_init(&c->bridge, cfg.address, (const uint8_t *)uid, route, io,
+                        serial_sink, c, TIM2->CNT) :
+            bench_init(&c->bridge.node, cfg.address, (const uint8_t *)uid, route, io, TIM2->CNT);
+        if (ok && dual) c->bridge.lane = (uint8_t)(i + 1u);
+    }
     if (!ok) standby();
     bench_board_state = ok ? BOARD_ACTIVE : BOARD_BAD_CONFIG;
 }
@@ -502,22 +531,99 @@ static void commission(void)
 void bench_board_feed(const char *bytes, uint16_t len)
 {
     if (bench_board_state == BOARD_ACTIVE && gateway) {
-        bridge_feed(&bridge, bytes, len, TIM2->CNT);
+        bridge_feed(&channels[0].bridge, bytes, len, TIM2->CNT);
+        if (dual) bridge_feed(&channels[1].bridge, bytes, len, TIM2->CNT);
     }
 }
 
 static void fault(bool bus_off)
 {
-    port.abort_tx(port.io.ctx);
     standby();
     bench_board_state = bus_off ? BOARD_BUS_OFF : BOARD_PORT_ERROR;
-    bridge.node.state = B_FAULT;
-    bridge.node.error = bus_off ? B_BUS_OFF : B_IO;
-    if (gateway) {
-        BenchFrame status;
-        bench_status(&bridge.node, &status);
-        bridge.node.io.send(bridge.node.io.ctx, &status);
+    for (unsigned i = 0; i < (dual ? 2u : 1u); ++i) {
+        BenchNode *n = &channels[i].bridge.node;
+        port.abort_tx(dual ? &channels[i] : port.io.ctx);
+        n->state = B_FAULT;
+        n->error = bus_off ? B_BUS_OFF : B_IO;
+        if (gateway) {
+            BenchFrame status;
+            bench_status(n, &status);
+            n->io.send(n->io.ctx, &status);
+        }
     }
+}
+
+/* Runs the protocol after RX and commands. state is from before them. */
+static void run_node(Channel *c, uint8_t state)
+{
+    BenchNode *n = &c->bridge.node;
+    void *ctx = dual ? c : port.io.ctx;
+    /* Flush old TX on stop/reset before queuing the new status reply. */
+    if (state != n->state &&
+        (n->state == B_STOPPED || n->state == B_FAULT || n->state == B_IDLE)) port.abort_tx(ctx);
+
+    state = n->state;
+    if (gateway) bridge_tick(&c->bridge, TIM2->CNT);
+    else bench_tick(n, TIM2->CNT);
+    if (state != B_FAULT && n->state == B_FAULT) port.abort_tx(ctx);
+}
+
+static void poll_dual(void)
+{
+    uint8_t state[2];
+    for (unsigned i = 0; i < 2u; ++i) {
+        dual_health(&channels[i]);
+        state[i] = channels[i].bridge.node.state;
+    }
+    if (gateway && (!bench_board_serial_poll() || bench_uart_failed())) {
+        fault(false);
+        return;
+    }
+    for (unsigned i = 0; i < 2u; ++i) {
+        dual_receive(&channels[i]);
+        dual_commands(&channels[i]);
+        run_node(&channels[i], state[i]);
+    }
+}
+
+static void poll_single(void)
+{
+    BenchBridge *bridge = &channels[0].bridge;
+    uint8_t tec, rec;
+    bool bus_off;
+    if (!port.health(port.io.ctx, &tec, &rec, &bus_off)) {
+        fault(false);
+        return;
+    }
+    bench_health(&bridge->node, tec, rec, bus_off);
+    if (bus_off) {
+        fault(true);
+        return;
+    }
+
+    const uint8_t state = bridge->node.state;
+    if (gateway && !bench_board_serial_poll()) {
+        fault(false);
+        return;
+    }
+    /* Bound the batch even under load to keep the local scheduler moving. */
+    for (unsigned i = 0; i < 16; ++i) {
+        BenchFrame frame;
+        int rx = port.receive(port.io.ctx, &frame);
+        if (rx < 0) {
+            fault(false);
+            return;
+        }
+        if (rx == 0) break;
+        if (gateway) bridge_receive(bridge, &frame, TIM2->CNT);
+        else bench_receive(&bridge->node, &frame, TIM2->CNT);
+    }
+
+    if (gateway && bench_uart_failed()) {
+        fault(false);
+        return;
+    }
+    run_node(&channels[0], state);
 }
 
 void bench_board_poll(void)
@@ -532,58 +638,6 @@ void bench_board_poll(void)
         bench_board_feed(&end, 1); /* Drop a partial UART line. */
     }
     if (bench_board_state != BOARD_ACTIVE) return;
-
-    if (dual) {
-        dual_health();
-    } else {
-        uint8_t tec, rec;
-        bool bus_off;
-        if (!port.health(port.io.ctx, &tec, &rec, &bus_off)) {
-            fault(false);
-            return;
-        }
-        bench_health(&bridge.node, tec, rec, bus_off);
-        if (bus_off) {
-            fault(true);
-            return;
-        }
-    }
-
-    uint8_t state = bridge.node.state;
-    if (gateway && !bench_board_serial_poll()) {
-        fault(false);
-        return;
-    }
-    /* Bound the batch even under load to keep the local scheduler moving. */
-    if (dual) dual_receive();
-    else for (unsigned i = 0; i < 16; ++i) {
-        BenchFrame frame;
-        int rx = port.receive(port.io.ctx, &frame);
-        if (rx < 0) {
-            fault(false);
-            return;
-        }
-        if (rx == 0) break;
-        if (gateway) bridge_receive(&bridge, &frame, TIM2->CNT);
-        else bench_receive(&bridge.node, &frame, TIM2->CNT);
-    }
-
-    if (gateway && bench_uart_failed()) {
-        fault(false);
-        return;
-    }
-
-    /* Flush old TX on stop/reset before queuing the new status reply. */
-    if (state != bridge.node.state &&
-        (bridge.node.state == B_STOPPED || bridge.node.state == B_FAULT ||
-         bridge.node.state == B_IDLE)) {
-        port.abort_tx(port.io.ctx);
-    }
-
-    state = bridge.node.state;
-    if (gateway) bridge_tick(&bridge, TIM2->CNT);
-    else bench_tick(&bridge.node, TIM2->CNT);
-    if (state != B_FAULT && bridge.node.state == B_FAULT) {
-        port.abort_tx(port.io.ctx);
-    }
+    if (dual) poll_dual();
+    else poll_single();
 }

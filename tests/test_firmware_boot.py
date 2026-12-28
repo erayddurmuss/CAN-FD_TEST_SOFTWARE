@@ -78,7 +78,7 @@ def boot(path, address, route):
     assert bool(read(UART) & 1) == (address == 1)
     # The debugger mailbox tells the panel which board it is attached to.
     assert [read(0x38000000 + 4*i) for i in range(5)] == [
-        0x4C444643, 1, address | route << 8 | int(address == 1) << 16, 1, 0]
+        0x4C444643, 2, address | route << 8 | int(address == 1) << 16, 1, 0]
     for r in [route] if route else [1, 2]:
         can = 0x4000A000 + (r-1) * 0x400
         assert read(can + 0x1C) == 0x1E007E1F

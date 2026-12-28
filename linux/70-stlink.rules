@@ -1,0 +1,3 @@
+# ST-LINK/V2, V2-1 and V3 for the user at this computer (browser and st-flash).
+# Copy to /etc/udev/rules.d/ as described in docs/linux.md.
+SUBSYSTEM=="usb", ATTR{idVendor}=="0483", ATTR{idProduct}=="3748|374b|3752", MODE="0660", GROUP="plugdev", TAG+="uaccess"

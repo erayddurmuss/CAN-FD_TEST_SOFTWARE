@@ -5,7 +5,7 @@
  * Zero leaves the board silent until an inventory match or debugger assignment.
  * Use 1..40 exactly once on the same network. N01 is the only UART4 gateway.
  * Select the same route for every board: 1=FDCAN1, 2=FDCAN2, 0=both. With 0
- * the boards listen on both connectors and the panel selects the one in use. */
+ * both connectors work at the same time, each on its own CAN bus. */
 #ifndef BENCH_FIXED_ADDRESS
 #define BENCH_FIXED_ADDRESS 0
 #endif

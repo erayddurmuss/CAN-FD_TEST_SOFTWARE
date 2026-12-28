@@ -31,7 +31,8 @@ function crc(s) {
   }
   return c.toString(16).padStart(4, '0').toUpperCase();
 }
-// Q/G is local to UART4. An unrelated serial device or an old stream of
+// Q/G is local to N01. Route 0 is a gateway with both buses. Its FDCAN2 lines
+// begin with D and T instead of C and S. An unrelated serial device or an old stream of
 // valid heartbeats cannot enable control without a matching fresh reply.
 function gatewayQuery(nonce) {
   if (!/^[0-9A-F]{8}$/.test(nonce)) throw Error('Geçersiz sorgu numarası');
@@ -45,7 +46,7 @@ function gatewayResponse(line, nonce) {
   const id = parseInt(s.slice(9, 11), 16),
     route = parseInt(s.slice(11, 13), 16),
     uid = s.slice(15, 39);
-  if (id < 1 || id > 40 || ![1, 2].includes(route) || s.slice(13, 15) !== '01' || !validUid(uid))
+  if (id < 1 || id > 40 || ![0, 1, 2].includes(route) || s.slice(13, 15) !== '01' || !validUid(uid))
     return null;
   return { id, route, uid };
 }
@@ -77,13 +78,13 @@ function configChecksum(c) {
   }
   return ~value >>> 0;
 }
-function request(op, c = {}, chunk = 0) {
-  const msg = 'C' + Array.from(commandBytes(op, c, chunk), hex).join('');
+function request(op, c = {}, chunk = 0, letter = 'C') {
+  const msg = letter + Array.from(commandBytes(op, c, chunk), hex).join('');
   return msg + crc(msg) + '\n';
 }
 function statusLine(line) {
   const s = line.replace(/\r?\n$/, '');
-  if (!/^S[0-9A-F]{102}$/.test(s) || crc(s.slice(0, 99)) !== s.slice(99)) return null;
+  if (!/^[ST][0-9A-F]{102}$/.test(s) || crc(s.slice(0, 99)) !== s.slice(99)) return null;
   const id = parseInt(s.slice(1, 3), 16);
   const d = Uint8Array.from(s.slice(3, 99).match(/../g), (v) => parseInt(v, 16));
   if (
@@ -146,8 +147,10 @@ function validate(c, size) {
 }
 
 class Coordinator {
-  constructor(send, log, save, size = 40) {
+  // The two buses of the same boards share one book of addresses and UIDs.
+  constructor(send, log, save, size = 40, { letter = 'C', book } = {}) {
     this.send = send;
+    this.letter = letter;
     this.log = log;
     this.save = save;
     this.size = size;
@@ -156,11 +159,14 @@ class Coordinator {
     this.nodes = new Map();
     this.phase = 'idle';
     this.bad = 0;
-    this.seen = new Map();
-    this.addresses = new Map();
+    this.seen = book?.seen ?? new Map();
+    this.addresses = book?.addresses ?? new Map();
     this.conflict = '';
     this.recent = [];
     this.clear();
+  }
+  command(op, c, chunk) {
+    this.send(request(op, c, chunk, this.letter));
   }
   get busy() {
     return !['idle', 'complete', 'stopped', 'fault'].includes(this.phase);
@@ -310,8 +316,8 @@ class Coordinator {
     this.aborted = false;
     this.lastProgress = this.now;
     this.log('Hat hazırlanıyor · ' + c.rate + ' Mbit/s · ' + addr(c.src) + ' → ' + addr(c.dst));
-    if (c.pattern === 4) for (let i = 0; i * 8 < c.len; ++i) this.send(request(OP.PAYLOAD, this.cfg, i));
-    this.send(request(OP.PREPARE, this.cfg));
+    if (c.pattern === 4) for (let i = 0; i * 8 < c.len; ++i) this.command(OP.PAYLOAD, this.cfg, i);
+    this.command(OP.PREPARE, this.cfg);
   }
   stop(reason = '', manual = false) {
     if (!this.busy || this.phase === 'stopping') return;
@@ -320,7 +326,7 @@ class Coordinator {
     this.phase = 'stopping';
     this.deadline = this.now + 2200;
     this.resent = false;
-    this.send(request(OP.STOP, this.cfg));
+    this.command(OP.STOP, this.cfg);
     if (reason) this.log(reason, 'error');
     else if (manual) this.log('Durdurma istendi.', 'warn');
   }
@@ -383,7 +389,7 @@ class Coordinator {
       if (group.every((n) => same(n) && n.state === 4)) return this.finish(true);
       if (now >= this.deadline - 1100 && !this.resent) {
         this.resent = true;
-        this.send(request(OP.STOP, c));
+        this.command(OP.STOP, c);
       }
       return;
     }
@@ -391,7 +397,7 @@ class Coordinator {
     if (this.phase === 'prepare' && now >= this.deadline) return this.stop('Hız değişimi onaylanmadı.');
     if (now >= this.keep) {
       this.keep = now + 550;
-      this.send(request(OP.KEEP, c));
+      this.command(OP.KEEP, c);
     }
     if (this.phase === 'prepare') {
       if (group.every((n) => same(n) && n.state === 1)) {
@@ -400,7 +406,7 @@ class Coordinator {
         this.lastTx = 0;
         this.phase = 'running';
         this.log(this.size + ' düğüm hazır. Gönderim başlatıldı.', 'ok');
-        this.send(request(OP.START, c));
+        this.command(OP.START, c);
       }
       return;
     }

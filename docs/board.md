@@ -47,7 +47,7 @@ CubeMX SPI3 pin tanımları projede saklıdır. Dahili FDCAN sürümlerinde SPI1
 - Sabit adres 0 ise hiçbir UID eşleşmediğinde iki FDCAN denetleyicisi de durur. Aygıt yazılımı iki STB çıkışını HSE açılmadan önce yüksek seviyeye getirir. Sıfırlama sırasında GPIO çıkışları etkinleşene kadar hat seviyesini karttaki bağlantılar belirler.
 - Her kartta aynı yazılım kullanılabilir. İlk denemede C-SPY üzerinden `bench_board_config.route` ve `bench_board_config.gateway` alanlarını ayarla. En son `bench_board_config.address` alanına hatta benzersiz bir 1–40 adresi yaz. Tek kartta `gateway=1`, diğerlerinde `gateway=0` kullan. Geçit de bu adreslerden birini alır.
 - Elle girilen alanlar RAM’dedir. Sabit adres veya envanter kullanmadığında sıfırlama sonrası adresi yeniden vermek gerekir. Panel atanan adresleri ve UID’leri durum mesajlarından öğrenir. İki kartın aynı adresi kullanması fiziksel hatta çakışma yaratabilir.
-- `bench_board_state` değeri `BOARD_ACTIVE` olunca kart ikinci kez yapılandırılmaz. `BOARD_BAD_CONFIG`, `BOARD_CLOCK_ERROR`, `BOARD_PORT_ERROR` ve `BOARD_BUS_OFF` durumlarında hatayı giderdikten sonra kartı sıfırla. Bu durumlarda panel komutu tek başına kartı başlatmaz. Hattan kopan düğüm kendi arızasını gönderemeyebilir.
+- `bench_board_state` değeri `BOARD_ACTIVE` olunca kart ikinci kez yapılandırılmaz. `BOARD_BAD_CONFIG`, `BOARD_CLOCK_ERROR`, `BOARD_PORT_ERROR` ve `BOARD_BUS_OFF` durumlarında hatayı giderdikten sonra kartı sıfırla. Bu durumlarda panel komutu tek başına kartı başlatmaz. `FDCAN1-2` yazılımı CAN hatalarında bu durumlara geçmez, ilgili kanalı kendisi yeniden başlatır. Hattan kopan düğüm kendi arızasını gönderemeyebilir.
 
 | route | Kontrolcü | Alıcı-verici | STB | Durum |
 | --- | --- | --- | --- | --- |
@@ -56,14 +56,14 @@ CubeMX SPI3 pin tanımları projede saklıdır. Dahili FDCAN sürümlerinde SPI1
 | 3 | SPI3 üzerinden MCP2518FD | TCAN1472 | PB9 | Haricî sürücü gerekli |
 | 4 | SPI1 üzerinden MCP2518FD | TCAN3413 | PA3 | Haricî sürücü gerekli |
 
-Bütün kartların fiziksel seçicisi aynı rotaya ayarlanmalı. Panelde rota seçmek fiziksel anahtarı değiştirmez. STB yüksek seviyesi bekleme için varsayılmıştır. Gerçek bağlantıyı şemayla karşılaştır.
+`FDCAN1-2` dosyaları route 0 ile derlenir ve 1 ile 2’yi birlikte çalıştırır. Bütün kartların fiziksel seçicisi kullanılan rotaya ayarlanmalı. Panelde rota seçmek fiziksel anahtarı değiştirmez. STB yüksek seviyesi bekleme için varsayılmıştır. Gerçek bağlantıyı şemayla karşılaştır.
 
 ## Açılışta otomatik adresleme
 
 Sabit adresli yazılım kullanan kartlarda bu adımı atla. Envanter kullanırsan `BENCH_FIXED_ADDRESS=0` olmalı. Kartların UID listesini bir kez hazırlayarak hepsine aynı derlenmiş yazılımı yükleyebilirsin. Envanter yazılıma salt okunur olarak gömülür. Her kart açılışta yalnızca kendi UID kaydını uygular. Listeyi veya rotayı değiştirirsen ortak yazılımı yeniden derleyip kartlara yükle. Hız, paket boyutu ve kaynak/hedef seçimi için bu işlem gerekmez.
 
 1. Proje kökünde UTF-8 biçiminde, virgülle ayrılmış `inventory.csv` oluştur. İlk satıra `id,uid,route,gateway` yaz. Sonraki her satır bir karttır.
-2. `id` değerlerini 1’den başlayarak boşluk bırakmadan dağıt. En fazla 40 kart kullanılabilir. Tüm satırlarda aynı `route` değerini (1 veya 2) kullan. Tek bir kart için `gateway` değerini 1, diğerlerinde 0 yap.
+2. `id` değerlerini 1’den başlayarak boşluk bırakmadan dağıt. En fazla 40 kart kullanılabilir. Tüm satırlarda aynı `route` değerini (1, 2 veya iki kanal için 0) kullan. Tek bir kart için `gateway` değerini 1, diğerlerinde 0 yap.
 3. `uid` sütununa panelde gösterilen 24 onaltılık haneyi gir. Sekizli grupların arasındaki tek boşluk kabul edilir. Bu değer, `HAL_GetUIDw0()`, `HAL_GetUIDw1()`, `HAL_GetUIDw2()` sırasıyla okunan sözcüklerin her birinin düşük baytı önce yazılarak birleştirilmesidir. Örneğin ilk sözcük `0x12345678` ise UID’nin ilk sekiz hanesi `78563412` olur. C-SPY ile doğrudan `0x1FF1E800` başlangıç adresinden 12 baytı artan adres sırasıyla okuyabilirsin.
 4. Proje kökünde `python3 tools/inventory.py inventory.csv` çalıştır. Hatalı listeyi araç reddeder ve varsa eski `Core/Inc/bench_inventory.inc` dosyasını korur. Başarı bildirimini görmeden yeni listenin uygulandığını varsayma.
 5. IAR derleyici tanımlarına `BENCH_USE_INVENTORY=1` ekleyerek envanter dosyasını zorunlu kıl ve temiz derleme yap. `__has_include` destekleyen derleyiciler dosyayı otomatik algılar. Yalnızca debugger üzerinden atama için `BENCH_USE_INVENTORY=0` kullanabilirsin.
@@ -81,7 +81,7 @@ Mevcut HSI açılışından, adres atanınca 20 MHz HSE ve PLL1 ile 200 MHz SYSC
 | Veri 5 Mbit/s | 1 | 12 | 3 | 3 | 13 |
 | Veri 8 Mbit/s | 1 | 7 | 2 | 2 | 8 |
 
-Komut ve durum çerçeveleri CAN FD biçiminde, BRS kapalı gönderilir. Test verisinde BRS açıktır. Geçit komutların CAN gönderim sonucunu en fazla 20 ms bekler. Veri ve durum çerçeveleri sıraya alınır. Otomatik tekrar açıktır. Bir veri çerçevesi 100 ms beklerse veya RX FIFO taşarsa kart testi kesip beklemeye geçer. `tx` sayacı kuyruğa kabul edilen çerçeveleri, `rx` hedefte doğrulanan çerçeveleri gösterir. Geçidin kaynak olması hâlinde yönetim mesajları gönderim zamanlamasına ek gecikme katabilir.
+Komut ve durum çerçeveleri CAN FD biçiminde, BRS kapalı gönderilir. Test verisinde BRS açıktır. Geçit komutların CAN gönderim sonucunu en fazla 20 ms bekler. `FDCAN1-2` yazılımında bu bekleme diğer kanalı durdurmaz. Veri ve durum çerçeveleri sıraya alınır. Otomatik tekrar açıktır. Bir veri çerçevesi 100 ms beklerse veya RX FIFO taşarsa kart testi kesip beklemeye geçer. `tx` sayacı kuyruğa kabul edilen çerçeveleri, `rx` hedefte doğrulanan çerçeveleri gösterir. Geçidin kaynak olması hâlinde yönetim mesajları gönderim zamanlamasına ek gecikme katabilir.
 
 ## Fiziksel katmana bırakılan işler
 

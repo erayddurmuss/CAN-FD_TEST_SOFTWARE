@@ -6,14 +6,14 @@ const STLINK_USB = [0x3748, 0x374b, 0x3752].map((productId) => ({ vendorId: 0x04
 const SWD = {
   base: 0x38000000,
   magic: 0x4c444643,
-  version: 1,
+  version: 2,
   host: 0x40,
   down: 0x80,
   downCap: 1024,
   up: 0x480,
-  upCap: 16384,
-  trace: 0x4480,
-  traceCap: 512,
+  upCap: 32768,
+  trace: 0x8480,
+  traceCap: 256,
   traceSize: 76,
 };
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -31,6 +31,20 @@ class StlinkProbe {
     this.device = device;
   }
   async open() {
+    try {
+      await this.start();
+    } catch (e) {
+      // A program that was closed during a transfer can leave the probe waiting
+      // for the rest of it. One USB reset clears that, as OpenOCD does.
+      if (!e.usb) throw e;
+      for (const step of ['reset', 'close'])
+        try {
+          await this.device[step]();
+        } catch {}
+      await this.start();
+    }
+  }
+  async start() {
     const d = this.device;
     await d.open();
     if (!d.configuration) await d.selectConfiguration(1);
@@ -52,9 +66,17 @@ class StlinkProbe {
     if (this.jtag < 15)
       throw new Error('ST-LINK yazılımı çok eski (' + this.name + '). STM32CubeProgrammer ile güncelleyin.');
   }
-  async write(bytes) {
-    const r = await limit(this.device.transferOut(this.out, bytes), 1000, 'ST-LINK yanıt vermiyor.');
-    if (r.status !== 'ok') throw new Error('ST-LINK USB hatası.');
+  async transfer(request, length) {
+    try {
+      const r = await limit(request, 1000, 'ST-LINK yanıt vermiyor.');
+      if (r.status !== 'ok' || (length && r.data.byteLength < length)) throw new Error('ST-LINK USB hatası.');
+      return r.data;
+    } catch (e) {
+      throw Object.assign(new Error(e.message), { usb: true });
+    }
+  }
+  write(bytes) {
+    return this.transfer(this.device.transferOut(this.out, bytes));
   }
   async command(head, replyLength = 0, body) {
     const packet = new Uint8Array(16);
@@ -62,13 +84,7 @@ class StlinkProbe {
     await this.write(packet);
     if (body) await this.write(body);
     if (!replyLength) return null;
-    const r = await limit(
-      this.device.transferIn(this.in, Math.max(64, replyLength)),
-      1000,
-      'ST-LINK yanıt vermiyor.',
-    );
-    if (r.status !== 'ok' || r.data.byteLength < replyLength) throw new Error('ST-LINK USB hatası.');
-    return r.data;
+    return this.transfer(this.device.transferIn(this.in, Math.max(64, replyLength)), replyLength);
   }
   async voltage() {
     const r = await this.command([0xf7], 8);
@@ -316,6 +332,7 @@ class StlinkPort {
         id: view.getUint32(at + 4, true),
         brs: !!(info & 256),
         sent: !!(info & 512),
+        route: info & 1024 ? 2 : 1,
         data: data.slice(at + 12, at + 12 + Math.min(64, info & 255)),
       });
     }

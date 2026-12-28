@@ -10,7 +10,7 @@
 _Static_assert(offsetof(SwdLink, open) == 0x40u, "host words moved");
 _Static_assert(offsetof(SwdLink, down) == 0x80u, "command ring moved");
 _Static_assert(offsetof(SwdLink, up) == 0x480u, "reply ring moved");
-_Static_assert(offsetof(SwdLink, trace) == 0x4480u, "trace ring moved");
+_Static_assert(offsetof(SwdLink, trace) == 0x8480u, "trace ring moved");
 _Static_assert(sizeof(SwdTrace) == 76u, "trace record changed");
 _Static_assert(sizeof(SwdLink) <= 0x10000u, "SRAM4 is 64 KiB");
 
@@ -98,13 +98,14 @@ unsigned bench_swd_read(char *bytes, unsigned max)
     return count;
 }
 
-void bench_swd_trace(const BenchFrame *frame, bool sent, uint32_t now_us)
+void bench_swd_trace(const BenchFrame *frame, uint8_t route, bool sent, uint32_t now_us)
 {
     if (!session) return;
     volatile SwdTrace *t = &LINK->trace[trace_put & (SWD_TRACE_CAP - 1u)];
     t->us = now_us;
     t->id = frame->id;
-    t->info = (uint32_t)frame->len | ((uint32_t)frame->brs << 8) | ((uint32_t)sent << 9);
+    t->info = (uint32_t)frame->len | ((uint32_t)frame->brs << 8) | ((uint32_t)sent << 9) |
+              ((uint32_t)(route == 2u) << 10);
     for (unsigned i = 0; i < 16u; ++i) {
         uint32_t word = 0;
         for (unsigned k = 0; k < 4u; ++k)

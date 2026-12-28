@@ -3,8 +3,8 @@
 // so the same model serves the browser test and the emulated STM32 images.
 'use strict';
 class FakeStlink {
-  constructor({ read, write, version = 0x2947, reachable = () => true, waitEvery = 0 }) {
-    Object.assign(this, { read, write, version, reachable, waitEvery });
+  constructor({ read, write, version = 0x2947, reachable = () => true, waitEvery = 0, stuck = false }) {
+    Object.assign(this, { read, write, version, reachable, waitEvery, stuck });
     this.mode = 1;
     this.status = 0x80;
     this.replies = [];
@@ -23,7 +23,14 @@ class FakeStlink {
     this.opened = true;
   }
   async close() {
-    this.opened = false;
+    this.opened = this.claimed = false;
+  }
+  async reset() {
+    this.must(this.opened, 'reset');
+    this.stuck = false;
+    this.replies = [];
+    this.expect = null;
+    this.mode = 1;
   }
   async selectConfiguration(n) {
     this.must(n === 1, 'configuration');
@@ -52,6 +59,7 @@ class FakeStlink {
   }
   async transferOut(ep, bytes) {
     this.check();
+    if (this.stuck) return new Promise(() => {});
     this.must(ep === 2, 'OUT endpoint');
     const b = Uint8Array.from(bytes);
     if (this.expect) {

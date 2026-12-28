@@ -32,7 +32,7 @@ static void forward(BenchBridge *b, const BenchFrame *f)
     if (f->id <= BENCH_STATUS_BASE || f->id > BENCH_STATUS_BASE + BENCH_MAX ||
         f->brs || f->len != BENCH_STATUS_LEN || f->data[7] != 1u) return;
     char line[104];
-    line[0] = 'S';
+    line[0] = b->lane == 2u ? 'T' : 'S';
     hex(line + 1, (uint8_t)(f->id - BENCH_STATUS_BASE));
     for (unsigned i = 0; i < BENCH_STATUS_LEN; ++i)
         hex(line + 3 + i * 2, f->data[i]);
@@ -72,9 +72,9 @@ bool bridge_init(BenchBridge *b, uint8_t address, const uint8_t uid[12],
     return bench_init(&b->node, address, uid, route, io, now_us);
 }
 
-static bool decode(const char *line, BenchFrame *f)
+static bool decode(const char *line, char start, BenchFrame *f)
 {
-    if (line[0] != 'C') return false;
+    if (line[0] != start) return false;
     uint16_t crc = checksum(line, 41);
     char expected[4];
     hex(expected, (uint8_t)(crc >> 8));
@@ -107,7 +107,7 @@ static bool identify(BenchBridge *b)
     line[0] = 'G';
     memcpy(line + 1, q + 1, 8);
     hex(line + 9, b->node.address);
-    hex(line + 11, b->node.route);
+    hex(line + 11, b->lane ? 0u : b->node.route);
     hex(line + 13, 1u);
     for (unsigned i = 0; i < 12; ++i)
         hex(line + 15 + i * 2, b->node.uid[i]);
@@ -119,6 +119,14 @@ static bool identify(BenchBridge *b)
     return true;
 }
 
+void bridge_sent(BenchBridge *b, const BenchFrame *f, bool sent, uint32_t now_us)
+{
+    if (!sent) ++b->busy;
+    /* A broken bus must not prevent a local emergency stop. */
+    if (sent || f->data[0] == B_STOP || f->data[0] == B_RESET)
+        bench_receive(&b->node, f, now_us);
+}
+
 void bridge_feed(BenchBridge *b, const char *bytes, uint16_t len, uint32_t now_us)
 {
     for (unsigned i = 0; i < len; ++i) {
@@ -128,18 +136,18 @@ void bridge_feed(BenchBridge *b, const char *bytes, uint16_t len, uint32_t now_u
             else b->used = (uint8_t)(sizeof b->line + 1);
             continue;
         }
-        if (b->used == 13u && identify(b)) {
+        /* Every line reaches both lanes. Lane 1 accounts for the garbage. */
+        if ((b->lane == 2u && b->line[0] != 'D') || (b->lane == 1u && b->line[0] == 'D') ||
+            (b->used == 13u && identify(b))) {
             b->used = 0;
             continue;
         }
         BenchFrame f = {0};
-        if (b->used != sizeof b->line || !decode(b->line, &f)) ++b->bad_lines;
+        if (b->used != sizeof b->line || !decode(b->line, b->lane == 2u ? 'D' : 'C', &f))
+            ++b->bad_lines;
         else {
-            bool sent = b->hw.send(b->hw.ctx, &f) == 1;
-            if (!sent) ++b->busy;
-            /* A broken bus must not prevent a local emergency stop. */
-            if (sent || f.data[0] == B_STOP || f.data[0] == B_RESET)
-                bench_receive(&b->node, &f, now_us);
+            int sent = b->hw.send(b->hw.ctx, &f);
+            if (sent != BRIDGE_QUEUED) bridge_sent(b, &f, sent == 1, now_us);
         }
         b->used = 0;
     }

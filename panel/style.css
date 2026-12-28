@@ -370,7 +370,7 @@ progress::-moz-progress-bar {
 .station {
   display: grid;
   grid-template-columns: clamp(296px, 23vw, 355px) minmax(0, 1fr) clamp(318px, 25.5vw, 423px);
-  grid-template-rows: clamp(242px, 29vh, 355px) 83px minmax(255px, 1fr);
+  grid-template-rows: clamp(242px, 29vh, 355px) 104px minmax(240px, 1fr);
   gap: var(--gap);
   grid-template-areas: 'config graph nodes' 'config metrics metrics' 'config monitor monitor';
   padding: var(--gap) var(--pad);
@@ -578,10 +578,6 @@ textarea:disabled {
   outline: 2px solid #4c9fff;
   outline-offset: 1px;
 }
-.segments input#fast[disabled] + span {
-  background: var(--surface);
-  opacity: 0.45;
-}
 #rateNote {
   color: var(--warn);
   font-size: 11px;
@@ -702,11 +698,20 @@ textarea:disabled {
   background: #edf1f6;
   border-color: #dfe4ea;
 }
-.node.off b,
-.node.target b,
-.node.source b,
-.node.fault b {
+.node.off b {
   color: inherit;
+}
+.node .second {
+  display: none;
+}
+.dual .node .second {
+  display: inline-block;
+}
+.node b.gone {
+  color: #a9b5c3;
+}
+.node b.wrong {
+  color: var(--bad);
 }
 .node.fault {
   color: var(--bad);
@@ -796,55 +801,62 @@ textarea:disabled {
 }
 #metrics {
   grid-area: metrics;
-  display: grid;
-  align-items: center;
-  grid-template-columns: 1.06fr 1.08fr 0.97fr 1.2fr 1.1fr 0.9fr 34px;
-}
-#metrics > div {
-  padding: 0 clamp(10px, 1.45vw, 29px);
-  border-left: 1px solid var(--grid);
-}
-#metrics > div:first-child {
-  border: none;
-}
-#metrics span {
   display: flex;
+  flex-direction: row;
   align-items: center;
-  gap: 5px;
-  color: #52667e;
-  white-space: nowrap;
-  font-size: 12px;
-  font-weight: 490;
+  overflow-x: auto;
+}
+#metrics table {
+  height: 100%;
+  font-variant-numeric: tabular-nums;
+}
+#metrics th,
+#metrics td {
+  padding: 3px clamp(6px, 1vw, 18px);
+}
+#metrics thead th {
+  font-size: 11px;
+  height: 24px;
+}
+#metrics thead svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2.6;
+  vertical-align: -2px;
+  margin-right: 3px;
 }
 #metrics small {
   font-size: 10px;
   color: var(--muted);
+  font-weight: 450;
 }
-#metrics span svg {
-  width: 15px;
-  height: 15px;
-  stroke-width: 2.3;
-}
-#metrics strong {
-  display: block;
-  font-weight: 610;
+#metrics tbody th {
+  position: static;
+  background: none;
   color: var(--ink);
-  font-size: clamp(20px, 1.7vw, 27px);
-  line-height: 1.18;
-  margin-top: 5px;
-  letter-spacing: -0.8px;
-  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 650;
 }
-#metrics strong.compact {
-  font-size: 18px;
+#metrics tbody tr {
+  background: none;
 }
-#metrics strong.bad {
+#metrics tbody tr:last-child > * {
+  border-bottom: none;
+}
+#metrics td {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.3px;
+}
+#metrics td:nth-child(n + 7) {
+  font-size: 13.5px;
+}
+#metrics td.bad {
   color: var(--bad);
 }
-#metrics #busOff {
-  font-size: 18px;
-  line-height: 1.5;
-  font-weight: 560;
+#metrics #detail {
+  flex: none;
+  width: 34px;
 }
 #monitor {
   grid-area: monitor;
@@ -950,6 +962,9 @@ table {
 }
 .trace th:nth-child(8) {
   width: 51px;
+}
+.trace th:nth-child(9) {
+  width: 74px;
 }
 th,
 td {
@@ -1115,6 +1130,14 @@ dialog::backdrop {
   padding: 20px;
   font-size: 13px;
 }
+#modalBody pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+#alert {
+  white-space: pre-line;
+}
 #modalBody p {
   line-height: 1.62;
   color: #4f6078;
@@ -1194,7 +1217,7 @@ dialog::backdrop {
     padding: 8px 14px;
   }
   .station {
-    grid-template-rows: 225px 69px minmax(210px, 1fr);
+    grid-template-rows: 225px 96px minmax(200px, 1fr);
   }
   .plot {
     padding: 7px 14px 4px;
@@ -1254,9 +1277,6 @@ dialog::backdrop {
     padding-left: 13px;
     padding-right: 13px;
   }
-  #metrics > div {
-    padding: 0 9px;
-  }
   .trace-nav button {
     padding: 0 7px;
     font-size: 12px;
@@ -1306,7 +1326,7 @@ dialog::backdrop {
   .station {
     grid-template-columns: 300px 1fr;
     grid-template-areas: 'config graph' 'config nodes' 'config metrics' 'monitor monitor';
-    grid-template-rows: minmax(260px, 1fr) 263px 90px 340px;
+    grid-template-rows: minmax(260px, 1fr) 263px 108px 340px;
   }
   .toolbar {
     padding: 0 10px;
@@ -1327,26 +1347,6 @@ dialog::backdrop {
   .run-status progress,
   #estimate {
     display: none;
-  }
-  #metrics {
-    grid-template-columns: repeat(3, 1fr) 32px;
-    align-content: center;
-    row-gap: 12px;
-  }
-  #metrics > div:nth-child(4) {
-    grid-column: 1;
-  }
-  #metrics > div {
-    display: flex;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    align-items: center;
-    column-gap: 4px;
-  }
-  #metrics strong,
-  #metrics #busOff {
-    font-size: 14px;
-    margin: 0;
   }
   #detail {
     grid-column: 4;
@@ -1489,20 +1489,6 @@ dialog::backdrop {
   #hexOffsets {
     font-size: 13px;
   }
-  #metrics {
-    padding: 13px 3px;
-  }
-  #metrics > div {
-    display: block;
-  }
-  #metrics strong,
-  #metrics #busOff {
-    font-size: 16px;
-    margin-top: 5px;
-  }
-  #metrics span {
-    font-size: 11px;
-  }
   #monitor .pane-title {
     height: auto;
     min-height: 40px;
@@ -1621,5 +1607,21 @@ dialog:has(.roster) {
 @media (max-width: 405px) {
   nav button {
     padding-inline: 6px;
+  }
+}
+@media (max-width: 745px) {
+  #metrics th:nth-child(6),
+  #metrics td:nth-child(6),
+  #metrics th:nth-child(7),
+  #metrics td:nth-child(7) {
+    display: none;
+  }
+  #metrics th,
+  #metrics td {
+    padding: 6px;
+  }
+  #metrics td,
+  #metrics td:nth-child(n + 7) {
+    font-size: 13px;
   }
 }

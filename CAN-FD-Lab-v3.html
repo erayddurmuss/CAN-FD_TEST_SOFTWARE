@@ -377,7 +377,7 @@ progress::-moz-progress-bar {
 .station {
   display: grid;
   grid-template-columns: clamp(296px, 23vw, 355px) minmax(0, 1fr) clamp(318px, 25.5vw, 423px);
-  grid-template-rows: clamp(242px, 29vh, 355px) 83px minmax(255px, 1fr);
+  grid-template-rows: clamp(242px, 29vh, 355px) 104px minmax(240px, 1fr);
   gap: var(--gap);
   grid-template-areas: 'config graph nodes' 'config metrics metrics' 'config monitor monitor';
   padding: var(--gap) var(--pad);
@@ -585,10 +585,6 @@ textarea:disabled {
   outline: 2px solid #4c9fff;
   outline-offset: 1px;
 }
-.segments input#fast[disabled] + span {
-  background: var(--surface);
-  opacity: 0.45;
-}
 #rateNote {
   color: var(--warn);
   font-size: 11px;
@@ -709,11 +705,20 @@ textarea:disabled {
   background: #edf1f6;
   border-color: #dfe4ea;
 }
-.node.off b,
-.node.target b,
-.node.source b,
-.node.fault b {
+.node.off b {
   color: inherit;
+}
+.node .second {
+  display: none;
+}
+.dual .node .second {
+  display: inline-block;
+}
+.node b.gone {
+  color: #a9b5c3;
+}
+.node b.wrong {
+  color: var(--bad);
 }
 .node.fault {
   color: var(--bad);
@@ -803,55 +808,62 @@ textarea:disabled {
 }
 #metrics {
   grid-area: metrics;
-  display: grid;
-  align-items: center;
-  grid-template-columns: 1.06fr 1.08fr 0.97fr 1.2fr 1.1fr 0.9fr 34px;
-}
-#metrics > div {
-  padding: 0 clamp(10px, 1.45vw, 29px);
-  border-left: 1px solid var(--grid);
-}
-#metrics > div:first-child {
-  border: none;
-}
-#metrics span {
   display: flex;
+  flex-direction: row;
   align-items: center;
-  gap: 5px;
-  color: #52667e;
-  white-space: nowrap;
-  font-size: 12px;
-  font-weight: 490;
+  overflow-x: auto;
+}
+#metrics table {
+  height: 100%;
+  font-variant-numeric: tabular-nums;
+}
+#metrics th,
+#metrics td {
+  padding: 3px clamp(6px, 1vw, 18px);
+}
+#metrics thead th {
+  font-size: 11px;
+  height: 24px;
+}
+#metrics thead svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2.6;
+  vertical-align: -2px;
+  margin-right: 3px;
 }
 #metrics small {
   font-size: 10px;
   color: var(--muted);
+  font-weight: 450;
 }
-#metrics span svg {
-  width: 15px;
-  height: 15px;
-  stroke-width: 2.3;
-}
-#metrics strong {
-  display: block;
-  font-weight: 610;
+#metrics tbody th {
+  position: static;
+  background: none;
   color: var(--ink);
-  font-size: clamp(20px, 1.7vw, 27px);
-  line-height: 1.18;
-  margin-top: 5px;
-  letter-spacing: -0.8px;
-  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 650;
 }
-#metrics strong.compact {
-  font-size: 18px;
+#metrics tbody tr {
+  background: none;
 }
-#metrics strong.bad {
+#metrics tbody tr:last-child > * {
+  border-bottom: none;
+}
+#metrics td {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.3px;
+}
+#metrics td:nth-child(n + 7) {
+  font-size: 13.5px;
+}
+#metrics td.bad {
   color: var(--bad);
 }
-#metrics #busOff {
-  font-size: 18px;
-  line-height: 1.5;
-  font-weight: 560;
+#metrics #detail {
+  flex: none;
+  width: 34px;
 }
 #monitor {
   grid-area: monitor;
@@ -957,6 +969,9 @@ table {
 }
 .trace th:nth-child(8) {
   width: 51px;
+}
+.trace th:nth-child(9) {
+  width: 74px;
 }
 th,
 td {
@@ -1122,6 +1137,14 @@ dialog::backdrop {
   padding: 20px;
   font-size: 13px;
 }
+#modalBody pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+#alert {
+  white-space: pre-line;
+}
 #modalBody p {
   line-height: 1.62;
   color: #4f6078;
@@ -1201,7 +1224,7 @@ dialog::backdrop {
     padding: 8px 14px;
   }
   .station {
-    grid-template-rows: 225px 69px minmax(210px, 1fr);
+    grid-template-rows: 225px 96px minmax(200px, 1fr);
   }
   .plot {
     padding: 7px 14px 4px;
@@ -1261,9 +1284,6 @@ dialog::backdrop {
     padding-left: 13px;
     padding-right: 13px;
   }
-  #metrics > div {
-    padding: 0 9px;
-  }
   .trace-nav button {
     padding: 0 7px;
     font-size: 12px;
@@ -1313,7 +1333,7 @@ dialog::backdrop {
   .station {
     grid-template-columns: 300px 1fr;
     grid-template-areas: 'config graph' 'config nodes' 'config metrics' 'monitor monitor';
-    grid-template-rows: minmax(260px, 1fr) 263px 90px 340px;
+    grid-template-rows: minmax(260px, 1fr) 263px 108px 340px;
   }
   .toolbar {
     padding: 0 10px;
@@ -1334,26 +1354,6 @@ dialog::backdrop {
   .run-status progress,
   #estimate {
     display: none;
-  }
-  #metrics {
-    grid-template-columns: repeat(3, 1fr) 32px;
-    align-content: center;
-    row-gap: 12px;
-  }
-  #metrics > div:nth-child(4) {
-    grid-column: 1;
-  }
-  #metrics > div {
-    display: flex;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    align-items: center;
-    column-gap: 4px;
-  }
-  #metrics strong,
-  #metrics #busOff {
-    font-size: 14px;
-    margin: 0;
   }
   #detail {
     grid-column: 4;
@@ -1496,20 +1496,6 @@ dialog::backdrop {
   #hexOffsets {
     font-size: 13px;
   }
-  #metrics {
-    padding: 13px 3px;
-  }
-  #metrics > div {
-    display: block;
-  }
-  #metrics strong,
-  #metrics #busOff {
-    font-size: 16px;
-    margin-top: 5px;
-  }
-  #metrics span {
-    font-size: 11px;
-  }
   #monitor .pane-title {
     height: auto;
     min-height: 40px;
@@ -1628,6 +1614,22 @@ dialog:has(.roster) {
 @media (max-width: 405px) {
   nav button {
     padding-inline: 6px;
+  }
+}
+@media (max-width: 745px) {
+  #metrics th:nth-child(6),
+  #metrics td:nth-child(6),
+  #metrics th:nth-child(7),
+  #metrics td:nth-child(7) {
+    display: none;
+  }
+  #metrics th,
+  #metrics td {
+    padding: 6px;
+  }
+  #metrics td,
+  #metrics td:nth-child(n + 7) {
+    font-size: 13px;
   }
 }
 
@@ -1790,7 +1792,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
             <form id="setup">
               <fieldset id="fields">
                 <div class="section">
-                  <label>Donanım profili<select id="route"></select></label>
+                  <label>Kanal<select id="route"></select></label>
                   <div class="pair split">
                     <label
                       ><span><b class="dot tx"></b>Kaynak</span
@@ -1815,19 +1817,27 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
                   </button>
                 </div>
                 <div class="section">
-                  <div class="row">
-                    <span id="bitrate">Veri hızı</span><span class="small right">BRS açık</span>
+                  <div class="row" id="rateRow1">
+                    <span id="bitrate1">Veri hızı</span><span class="small right">BRS açık</span>
                   </div>
-                  <div class="segments" role="radiogroup" aria-labelledby="bitrate">
+                  <div class="segments" id="rates1" role="radiogroup" aria-labelledby="bitrate1">
                     <label
                       ><input type="radio" name="rate" value="2" checked /><span>2 Mbit/s</span></label
                     >
                     <label><input type="radio" name="rate" value="5" /><span>5 Mbit/s</span></label>
                     <label
-                      ><input type="radio" name="rate" value="8" id="fast" /><span>8 Mbit/s</span></label
+                      ><input type="radio" name="rate" value="8" /><span>8 Mbit/s</span></label
                     >
                   </div>
-                  <small id="rateNote" hidden>TCAN3413 profilinde 8 Mbit/s kapalı.</small>
+                  <div class="row" id="rateRow2">
+                    <span id="bitrate2">Veri hızı</span><span class="small right">En fazla 5 Mbit/s</span>
+                  </div>
+                  <div class="segments" id="rates2" role="radiogroup" aria-labelledby="bitrate2">
+                    <label
+                      ><input type="radio" name="rate2" value="2" checked /><span>2 Mbit/s</span></label
+                    >
+                    <label><input type="radio" name="rate2" value="5" /><span>5 Mbit/s</span></label>
+                  </div>
                   <div class="pair">
                     <label
                       >Paket sayısı<input
@@ -1915,7 +1925,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
                 <span class="right mono" id="period"></span>
               </div>
               <div id="rateHead" class="row" hidden>
-                <span>Paket/sn</span><span class="key right"><em class="tx"></em>TX</span
+                <span>Paket/sn</span><span id="views" class="subnav"
+                  ><button id="view1" aria-pressed="true">FDCAN1</button
+                  ><button id="view2" aria-pressed="false">FDCAN2</button></span
+                ><span class="key right"><em class="tx"></em>TX</span
                 ><span class="key"><em class="rx"></em>RX</span>
               </div>
               <div id="plotSpace">
@@ -1956,21 +1969,46 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           </section>
 
           <section id="metrics" class="pane">
-            <div title="Kaynağın kuyruğa kabul ettiği paketler">
-              <span><i data-icon="upRight" class="tx"></i>TX kuyruğu</span><strong id="tx">0</strong>
-            </div>
-            <div title="Hedefin doğruladığı paketler">
-              <span><i data-icon="downLeft" class="rx"></i>Alınan RX</span><strong id="rx">0</strong>
-            </div>
-            <div><span>Kayıp</span><strong id="loss">—</strong></div>
-            <div>
-              <span>Yük hızı <small>Mbit/s</small></span
-              ><strong id="speed">—</strong>
-            </div>
-            <div title="En yüksek örneklenmiş hata sayaçları">
-              <span>TEC / REC</span><strong id="tec">0 / 0</strong>
-            </div>
-            <div><span>Bus-off</span><strong id="busOff">—</strong></div>
+            <table>
+              <thead>
+                <tr>
+                  <th>Kanal</th>
+                  <th>Durum</th>
+                  <th title="Kaynağın kuyruğa kabul ettiği paketler">
+                    <i data-icon="upRight" class="tx"></i>TX kuyruğu
+                  </th>
+                  <th title="Hedefin doğruladığı paketler">
+                    <i data-icon="downLeft" class="rx"></i>Alınan RX
+                  </th>
+                  <th>Kayıp</th>
+                  <th>Yük hızı <small>Mbit/s</small></th>
+                  <th title="En yüksek örneklenmiş hata sayaçları">TEC / REC</th>
+                  <th title="Örneklenen durum mesajlarına göre">Bus-off</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr id="lane1">
+                  <th scope="row">FDCAN1</th>
+                  <td><span id="phase1" class="tag"></span></td>
+                  <td id="tx1"></td>
+                  <td id="rx1"></td>
+                  <td id="loss1"></td>
+                  <td id="speed1"></td>
+                  <td id="tec1"></td>
+                  <td id="busOff1"></td>
+                </tr>
+                <tr id="lane2">
+                  <th scope="row">FDCAN2</th>
+                  <td><span id="phase2" class="tag"></span></td>
+                  <td id="tx2"></td>
+                  <td id="rx2"></td>
+                  <td id="loss2"></td>
+                  <td id="speed2"></td>
+                  <td id="tec2"></td>
+                  <td id="busOff2"></td>
+                </tr>
+              </tbody>
+            </table>
             <button id="detail" class="icon" title="Ölçüm ayrıntıları" aria-label="Ölçüm ayrıntıları">
               <i data-icon="list"></i>
             </button>
@@ -1988,8 +2026,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
                   ><input
                     id="query"
                     type="search"
-                    aria-label="CAN ID veya düğüm ara"
-                    placeholder="CAN ID veya N01"
+                    aria-label="CAN ID, düğüm veya kanal ara"
+                    placeholder="CAN ID, N01, FDCAN2"
                 /></label>
                 <select id="filter" aria-label="Mesaj filtresi">
                   <option value="all">Tüm mesajlar</option>
@@ -2026,6 +2064,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
                     <th>BRS</th>
                     <th>DLC</th>
                     <th>Bayt</th>
+                    <th>Kanal</th>
                     <th>Veri [hex]</th>
                   </tr>
                 </thead>
@@ -2063,7 +2102,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
                 <th>Tarih ve saat</th>
                 <th>Mod</th>
                 <th>Yön</th>
-                <th>Profil</th>
+                <th>Kanal</th>
                 <th>Veri hızı</th>
                 <th>Boyut</th>
                 <th>TX</th>
@@ -2081,7 +2120,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     </main>
     <footer>
       <span id="footerMode">Sanal ağ · Fiziksel ölçüm yapılmıyor</span><span id="channel"></span
-      ><span class="right">CAN FD · 29 bit</span><span>Nominal 500 kbit/s</span><span>v3.2</span>
+      ><span class="right">CAN FD · 29 bit</span><span>Nominal 500 kbit/s</span><span>v3.3</span>
     </footer>
     <dialog id="dialog">
       <div class="pane-title">
@@ -2093,7 +2132,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     <div id="toast" role="status" hidden></div>
     <script>
 // Generated by tools/build_wasm.sh. Do not edit.
-globalThis.BenchFirmware = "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";
+globalThis.BenchFirmware = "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";
 
 </script>
     <script>
@@ -2235,7 +2274,8 @@ function crc(s) {
   }
   return c.toString(16).padStart(4, '0').toUpperCase();
 }
-// Q/G is local to UART4. An unrelated serial device or an old stream of
+// Q/G is local to N01. Route 0 is a gateway with both buses. Its FDCAN2 lines
+// begin with D and T instead of C and S. An unrelated serial device or an old stream of
 // valid heartbeats cannot enable control without a matching fresh reply.
 function gatewayQuery(nonce) {
   if (!/^[0-9A-F]{8}$/.test(nonce)) throw Error('Geçersiz sorgu numarası');
@@ -2249,7 +2289,7 @@ function gatewayResponse(line, nonce) {
   const id = parseInt(s.slice(9, 11), 16),
     route = parseInt(s.slice(11, 13), 16),
     uid = s.slice(15, 39);
-  if (id < 1 || id > 40 || ![1, 2].includes(route) || s.slice(13, 15) !== '01' || !validUid(uid))
+  if (id < 1 || id > 40 || ![0, 1, 2].includes(route) || s.slice(13, 15) !== '01' || !validUid(uid))
     return null;
   return { id, route, uid };
 }
@@ -2281,13 +2321,13 @@ function configChecksum(c) {
   }
   return ~value >>> 0;
 }
-function request(op, c = {}, chunk = 0) {
-  const msg = 'C' + Array.from(commandBytes(op, c, chunk), hex).join('');
+function request(op, c = {}, chunk = 0, letter = 'C') {
+  const msg = letter + Array.from(commandBytes(op, c, chunk), hex).join('');
   return msg + crc(msg) + '\n';
 }
 function statusLine(line) {
   const s = line.replace(/\r?\n$/, '');
-  if (!/^S[0-9A-F]{102}$/.test(s) || crc(s.slice(0, 99)) !== s.slice(99)) return null;
+  if (!/^[ST][0-9A-F]{102}$/.test(s) || crc(s.slice(0, 99)) !== s.slice(99)) return null;
   const id = parseInt(s.slice(1, 3), 16);
   const d = Uint8Array.from(s.slice(3, 99).match(/../g), (v) => parseInt(v, 16));
   if (
@@ -2350,8 +2390,10 @@ function validate(c, size) {
 }
 
 class Coordinator {
-  constructor(send, log, save, size = 40) {
+  // The two buses of the same boards share one book of addresses and UIDs.
+  constructor(send, log, save, size = 40, { letter = 'C', book } = {}) {
     this.send = send;
+    this.letter = letter;
     this.log = log;
     this.save = save;
     this.size = size;
@@ -2360,11 +2402,14 @@ class Coordinator {
     this.nodes = new Map();
     this.phase = 'idle';
     this.bad = 0;
-    this.seen = new Map();
-    this.addresses = new Map();
+    this.seen = book?.seen ?? new Map();
+    this.addresses = book?.addresses ?? new Map();
     this.conflict = '';
     this.recent = [];
     this.clear();
+  }
+  command(op, c, chunk) {
+    this.send(request(op, c, chunk, this.letter));
   }
   get busy() {
     return !['idle', 'complete', 'stopped', 'fault'].includes(this.phase);
@@ -2514,8 +2559,8 @@ class Coordinator {
     this.aborted = false;
     this.lastProgress = this.now;
     this.log('Hat hazırlanıyor · ' + c.rate + ' Mbit/s · ' + addr(c.src) + ' → ' + addr(c.dst));
-    if (c.pattern === 4) for (let i = 0; i * 8 < c.len; ++i) this.send(request(OP.PAYLOAD, this.cfg, i));
-    this.send(request(OP.PREPARE, this.cfg));
+    if (c.pattern === 4) for (let i = 0; i * 8 < c.len; ++i) this.command(OP.PAYLOAD, this.cfg, i);
+    this.command(OP.PREPARE, this.cfg);
   }
   stop(reason = '', manual = false) {
     if (!this.busy || this.phase === 'stopping') return;
@@ -2524,7 +2569,7 @@ class Coordinator {
     this.phase = 'stopping';
     this.deadline = this.now + 2200;
     this.resent = false;
-    this.send(request(OP.STOP, this.cfg));
+    this.command(OP.STOP, this.cfg);
     if (reason) this.log(reason, 'error');
     else if (manual) this.log('Durdurma istendi.', 'warn');
   }
@@ -2587,7 +2632,7 @@ class Coordinator {
       if (group.every((n) => same(n) && n.state === 4)) return this.finish(true);
       if (now >= this.deadline - 1100 && !this.resent) {
         this.resent = true;
-        this.send(request(OP.STOP, c));
+        this.command(OP.STOP, c);
       }
       return;
     }
@@ -2595,7 +2640,7 @@ class Coordinator {
     if (this.phase === 'prepare' && now >= this.deadline) return this.stop('Hız değişimi onaylanmadı.');
     if (now >= this.keep) {
       this.keep = now + 550;
-      this.send(request(OP.KEEP, c));
+      this.command(OP.KEEP, c);
     }
     if (this.phase === 'prepare') {
       if (group.every((n) => same(n) && n.state === 1)) {
@@ -2604,7 +2649,7 @@ class Coordinator {
         this.lastTx = 0;
         this.phase = 'running';
         this.log(this.size + ' düğüm hazır. Gönderim başlatıldı.', 'ok');
-        this.send(request(OP.START, c));
+        this.command(OP.START, c);
       }
       return;
     }
@@ -2638,14 +2683,14 @@ const STLINK_USB = [0x3748, 0x374b, 0x3752].map((productId) => ({ vendorId: 0x04
 const SWD = {
   base: 0x38000000,
   magic: 0x4c444643,
-  version: 1,
+  version: 2,
   host: 0x40,
   down: 0x80,
   downCap: 1024,
   up: 0x480,
-  upCap: 16384,
-  trace: 0x4480,
-  traceCap: 512,
+  upCap: 32768,
+  trace: 0x8480,
+  traceCap: 256,
   traceSize: 76,
 };
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -2663,6 +2708,20 @@ class StlinkProbe {
     this.device = device;
   }
   async open() {
+    try {
+      await this.start();
+    } catch (e) {
+      // A program that was closed during a transfer can leave the probe waiting
+      // for the rest of it. One USB reset clears that, as OpenOCD does.
+      if (!e.usb) throw e;
+      for (const step of ['reset', 'close'])
+        try {
+          await this.device[step]();
+        } catch {}
+      await this.start();
+    }
+  }
+  async start() {
     const d = this.device;
     await d.open();
     if (!d.configuration) await d.selectConfiguration(1);
@@ -2684,9 +2743,17 @@ class StlinkProbe {
     if (this.jtag < 15)
       throw new Error('ST-LINK yazılımı çok eski (' + this.name + '). STM32CubeProgrammer ile güncelleyin.');
   }
-  async write(bytes) {
-    const r = await limit(this.device.transferOut(this.out, bytes), 1000, 'ST-LINK yanıt vermiyor.');
-    if (r.status !== 'ok') throw new Error('ST-LINK USB hatası.');
+  async transfer(request, length) {
+    try {
+      const r = await limit(request, 1000, 'ST-LINK yanıt vermiyor.');
+      if (r.status !== 'ok' || (length && r.data.byteLength < length)) throw new Error('ST-LINK USB hatası.');
+      return r.data;
+    } catch (e) {
+      throw Object.assign(new Error(e.message), { usb: true });
+    }
+  }
+  write(bytes) {
+    return this.transfer(this.device.transferOut(this.out, bytes));
   }
   async command(head, replyLength = 0, body) {
     const packet = new Uint8Array(16);
@@ -2694,13 +2761,7 @@ class StlinkProbe {
     await this.write(packet);
     if (body) await this.write(body);
     if (!replyLength) return null;
-    const r = await limit(
-      this.device.transferIn(this.in, Math.max(64, replyLength)),
-      1000,
-      'ST-LINK yanıt vermiyor.',
-    );
-    if (r.status !== 'ok' || r.data.byteLength < replyLength) throw new Error('ST-LINK USB hatası.');
-    return r.data;
+    return this.transfer(this.device.transferIn(this.in, Math.max(64, replyLength)), replyLength);
   }
   async voltage() {
     const r = await this.command([0xf7], 8);
@@ -2948,6 +3009,7 @@ class StlinkPort {
         id: view.getUint32(at + 4, true),
         brs: !!(info & 256),
         sent: !!(info & 512),
+        route: info & 1024 ? 2 : 1,
         data: data.slice(at + 12, at + 12 + Math.min(64, info & 255)),
       });
     }
@@ -3044,15 +3106,15 @@ class Monitor {
     if (!this.snapshot) this.dirty = true;
   }
   // Only board management data is available over the serial link.
-  serial(line, us) {
-    if (!['S', 'C'].includes(line[0])) return;
-    const rx = line[0] === 'S';
+  serial(line, us, route) {
+    if (!'SCTD'.includes(line[0])) return;
+    const rx = 'ST'.includes(line[0]);
     if (rx && !statusLine(line)) return;
     const src = rx ? parseInt(line.slice(1, 3), 16) : 0;
     const data = Uint8Array.from(line.slice(rx ? 3 : 1, rx ? 99 : 41).match(/../g), (b) =>
       parseInt(b, 16),
     );
-    this.add({ us, src, dst: 0, id: rx ? 0x100 + src : 0x60, brs: false, data, host: true });
+    this.add({ us, src, dst: 0, id: rx ? 0x100 + src : 0x60, brs: false, data, host: true, route });
   }
   latest() {
     if (this.snapshot) return this.snapshot;
@@ -3070,6 +3132,7 @@ class Monitor {
       if ((key === 'data' || key === 'dropped') && f.seq < start) return false;
       if (key !== 'all' && f.key !== key && !(key === 'data' && f.brs)) return false;
       if (!query) return true;
+      if (/^FDCAN[12]$/.test(query)) return 'FDCAN' + f.route === query;
       return query.startsWith('N')
         ? [f.src, f.dst].some((i) => i && addr(i).includes(query))
         : frameId(f).includes(query);
@@ -3104,6 +3167,7 @@ function frameValues(f) {
     f.brs ? 'Açık' : 'Kapalı',
     LENGTHS.indexOf(f.data.length) + 1,
     f.data.length,
+    f.route ? ROUTES[f.route].split(' · ')[0] : '—',
     Array.from(f.data, hex).join(' '),
   ];
 }
@@ -3113,6 +3177,7 @@ function inspectFrame(f) {
   const info = [
     ['Zaman', v[0] + ' s'],
     [f.host ? 'Protokol ID' : 'CAN ID', '0x' + v[1]],
+    ['Kanal', v[8]],
     ['Yön', v[3] + ' → ' + v[4]],
     ['Biçim', 'CAN FD · 29 bit · BRS ' + v[5]],
     ['DLC / Boyut', v[6] + ' / ' + v[7] + ' bayt'],
@@ -3136,7 +3201,7 @@ function inspectFrame(f) {
           : 'Sanal hat kaydı. Gönderim kaydı tek başına teslim onayı sayılmaz.') +
       '</p>',
   );
-  $('copyFrame').onclick = () => copyText(v[8]);
+  $('copyFrame').onclick = () => copyText(v[9]);
 }
 function showEvents(events) {
   $('events').setAttribute('aria-pressed', events);
@@ -3198,7 +3263,7 @@ function drawMonitor(force = false) {
     if (!row) {
       row = body.insertRow();
       row.tabIndex = 0;
-      for (let k = 0; k < 9; k++) row.insertCell();
+      for (let k = 0; k < 10; k++) row.insertCell();
       row.onpointerdown = () => {
         row.picked = row.frame;
       };
@@ -3407,8 +3472,7 @@ let customText = '',
 const storageKey = 'canfd-lab.results.v1';
 let results = [],
   size = 40,
-  sim,
-  bench,
+  sim = false,
   serial = null,
   connecting = false,
   dropEvery = 0;
@@ -3417,6 +3481,37 @@ let lastClock = performance.now(),
   scanUntil = 0;
 let lastSearch = 0;
 let linkName = 'Seri port';
+
+// One lane for every CAN bus: its coordinator, counters and result. Both run
+// at the same time and nothing that happens on one bus touches the other.
+let lanes = [],
+  viewed = 1,
+  brokenRoute = 0; // Simulated bus with only N01 connected.
+const BOTH = 0;
+const busName = (route) => ROUTES[route].split(' · ')[0];
+const lane = (route) => lanes.find((l) => l.route === route);
+const used = () => (num('route') === BOTH ? lanes : lanes.filter((l) => l.route === num('route')));
+const shown = () => used().find((l) => l.route === viewed) || used()[0] || lanes[0];
+const busy = () => lanes.some((l) => l.bench.busy);
+const clock = () => lanes[0].bench.now;
+const canPair = () => sim || (serial?.gateway?.route === BOTH && wireTrace());
+function buildLanes(routes, send) {
+  const book = { seen: new Map(), addresses: new Map() };
+  const now = lanes.length && !sim ? clock() : 0;
+  lanes = routes.map((route) => {
+    const l = { route, note: '' };
+    const prefix = routes.length > 1 ? busName(route) + ' · ' : '';
+    l.bench = new Coordinator(
+      (line) => send(l, line),
+      (msg, type) => log(prefix + msg, type),
+      (result) => record(result, l),
+      size,
+      { letter: !sim && routes.length > 1 && route === 2 ? 'D' : 'C', book },
+    );
+    l.bench.now = now;
+    return l;
+  });
+}
 let offline = new Set(),
   abortedLink = false;
 const phaseText = {
@@ -3446,12 +3541,13 @@ try {
 } catch {
   set('historyInfo', 'Geçmiş bu oturum boyunca tutulacak.');
 }
-function record(r) {
+function record(r, l) {
   // Keep the final frames for review even as idle heartbeats continue.
-  if ((sim || wireTrace()) && !monitor.snapshot) monitor.freeze(true, true);
+  const last = !lanes.some((other) => other !== l && other.bench.busy);
+  if (last && (sim || wireTrace()) && !monitor.snapshot) monitor.freeze(true, true);
   r.mode = sim ? 'Simülasyon' : linkName;
   r.lossEvery = sim ? dropEvery : 0;
-  r.bad = bench.bad;
+  r.bad = l.bench.bad;
   results.unshift(r);
   results.length = Math.min(100, results.length);
   try {
@@ -3468,7 +3564,7 @@ function csv(rows) {
       'Mod',
       'Oturum',
       'Düğüm sayısı',
-      'Profil',
+      'Kanal',
       'Kaynak',
       'Hedef',
       'Nominal kbit/s',
@@ -3580,7 +3676,7 @@ function tab(past) {
 }
 $('past').onclick = () => tab(true);
 $('home').onclick = () => tab(false);
-$('export').onclick = () => csv([bench.result]);
+$('export').onclick = () => csv(used().flatMap((l) => l.bench.result || []));
 $('exportAll').onclick = () => csv(results);
 $('clear').onclick = () => {
   if (!$('log').hidden) $('log').replaceChildren();
@@ -3644,7 +3740,7 @@ $('randomBytes').onclick = () => {
   changeSettings();
 };
 $('shuffle').onclick = () => {
-  const pool = bench.ids.filter((id) => healthy(bench.visible(id)));
+  const pool = readyNodes();
   if (pool.length < 2) return;
   const take = () => pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
   let src = take(),
@@ -3679,17 +3775,23 @@ $('graph').onpointermove = (e) => {
   hoverX = e.offsetX;
   graph();
 };
+for (const route of [1, 2])
+  $('view' + route).onclick = () => {
+    viewed = route;
+    paint();
+  };
 $('graph').onpointerleave = () => {
   hoverX = null;
   graph();
 };
 
-function config() {
+// Everything but the data rate is common to both buses.
+function config(route = shown()?.route ?? 1) {
   return {
     src: num('src'),
     dst: num('dst'),
-    route: num('route'),
-    rate: Number($('setup').elements.rate.value),
+    route,
+    rate: Number($('setup').elements[route % 2 ? 'rate' : 'rate2'].value),
     count: num('count'),
     interval: num('interval'),
     len: num('len'),
@@ -3709,7 +3811,7 @@ function grid(count) {
       const b = document.createElement('button');
       b.id = 'node' + id;
       b.className = 'node off';
-      b.innerHTML = '<b class="dot"></b>' + pad(id);
+      b.innerHTML = '<b class="dot"></b>' + pad(id) + '<b class="dot second"></b>';
       b.onclick = () => nodeInfo(id);
       return b;
     }),
@@ -3718,8 +3820,8 @@ function grid(count) {
 function defaults() {
   options(
     'route',
-    ROUTES.slice(1).map((s, i) => [i + 1, s]),
-    1,
+    [[BOTH, 'FDCAN1 + FDCAN2 · Birlikte'], ...ROUTES.slice(1).map((s, i) => [i + 1, s])],
+    BOTH,
   );
   options(
     'len',
@@ -3731,7 +3833,7 @@ function defaults() {
     PATTERNS.map((s, i) => [i, s]),
     4,
   );
-  $('setup').elements.rate.value = '2';
+  $('setup').elements.rate.value = $('setup').elements.rate2.value = '2';
   $('count').value = 10000;
   customEdited = false;
   bitPage = 0;
@@ -3741,12 +3843,13 @@ function defaults() {
   $('dst').value = size;
 }
 function changeSettings() {
-  if (bench.busy) return;
-  if (bench.result) {
-    bench.clear();
-    bench.phase = 'idle';
+  if (busy()) return;
+  for (const l of lanes) {
+    l.note = '';
+    if (!l.bench.result) continue;
+    l.bench.clear();
+    l.bench.phase = 'idle';
   }
-  if (num('route') % 2 === 0 && $('fast').checked) $('setup').elements.rate.value = '5';
   paint();
 }
 $('setup').oninput = (e) => {
@@ -3771,13 +3874,10 @@ $('payload').onscroll = () => {
   $('hexOffsets').scrollTop = $('payload').scrollTop;
 };
 $('route').onchange = () => {
+  viewed = num('route') || 1;
   if (sim) setupSim();
   else {
-    // The gateway moves to the chosen connector and looks for the boards there.
     changeSettings();
-    bench.clear();
-    bench.phase = 'idle';
-    log('Kanal ' + ROUTES[num('route')] + ' olarak seçildi. Kabloyu bu konnektöre takın.');
     scan();
   }
 };
@@ -3789,45 +3889,63 @@ $('swap').onclick = () => {
 };
 $('defaults').onclick = () => {
   defaults();
-  if (serial?.gateway) $('route').value = serial.gateway.route;
+  if (serial?.gateway) $('route').value = gatewayMode();
   if (sim) {
     offline.clear();
-    dropEvery = 0;
+    dropEvery = brokenRoute = 0;
     setupSim();
   } else changeSettings();
   log('Panel ayarları varsayılan değerlere döndü.');
 };
-function issueCommand(op) {
-  bench.send(request(op));
+// The first choice after connecting. UART4 can carry one bus at a time.
+function gatewayMode() {
+  const { route } = serial.gateway;
+  return route === BOTH && !wireTrace() ? 1 : route;
 }
 function healthy(n) {
   return !!n && n.state !== 5 && !n.off && !n.error;
 }
+const readyOn = (l, id) => healthy(l.bench.visible(id));
+function readyNodes() {
+  const all = Array.from({ length: size }, (_, i) => i + 1);
+  return all.filter((id) => used().some((l) => readyOn(l, id)));
+}
 function scan() {
-  if (bench.busy || abortedLink || (!sim && !serial?.gateway)) return;
-  // A scan must not inherit a previous sweep. Keep UID collision history.
-  bench.nodes.clear();
-  scanUntil = bench.now + 900;
-  bench.send(request(OP.SCAN, { route: num('route') }));
+  if (busy() || abortedLink || (!sim && !serial?.gateway)) return;
+  for (const l of used()) {
+    // A bus that failed in the last test is usable again after a scan.
+    if ([...l.bench.nodes.values()].some((n) => n.state === 5)) l.bench.command(OP.RESET);
+    // A scan must not inherit a previous sweep. Keep UID collision history.
+    l.bench.nodes.clear();
+    l.bench.command(OP.SCAN, { route: l.route });
+  }
+  scanUntil = clock() + 900;
   paint();
 }
-$('scan').onclick = scan;
+$('scan').onclick = () => {
+  changeSettings();
+  scan();
+};
 function setupSim() {
   abortedLink = false;
-  bench = new Coordinator((line) => sim.send(line), log, record, size);
-  sim = new BenchSim((line) => bench.ingest(line), num('route'), size);
+  sim = true;
+  buildLanes(num('route') === BOTH ? [1, 2] : [num('route')], (l, line) => l.sim.send(line));
   monitor.reset();
-  sim.onFrame = (f) => monitor.add(f);
+  for (const l of lanes) {
+    l.sim = new BenchSim((line) => l.bench.ingest(line), l.route, size);
+    l.sim.onFrame = (f) => monitor.add({ ...f, route: l.route });
+    for (let id = 1; id <= size; id++)
+      if (offline.has(id) || (id > 1 && l.route === brokenRoute)) l.sim.online(id, false);
+    l.sim.loss(dropEvery);
+  }
   $('filter').value = 'all';
   $('query').value = '';
-  offline.forEach((i) => {
-    if (i <= size) sim.online(i, false);
-  });
-  sim.loss(dropEvery);
   lastClock = performance.now();
-  sim.step(510);
-  bench.tick(510);
-  log('Simülasyon · ' + ROUTES[num('route')] + ' · ' + size + ' sanal düğüm.');
+  for (const l of lanes) {
+    l.sim.step(510);
+    l.bench.tick(510);
+  }
+  log('Simülasyon · ' + lanes.map((l) => ROUTES[l.route]).join(' + ') + ' · ' + size + ' sanal düğüm.');
   scan();
   changeSettings();
 }
@@ -3839,7 +3957,7 @@ function wireTrace() {
 function wireFrame(link, f) {
   if (serial !== link || !link.gateway) return;
   const node = f.id > 0x100 && f.id <= 0x128 ? f.id - 0x100 : 0;
-  const c = bench.cfg;
+  const c = lane(f.route)?.bench.cfg;
   // A test frame carries only a session tag. Its ends come from that session.
   const known = f.brs && c && ((f.id >>> 20) & 255) === (c.run & 255);
   monitor.add({
@@ -3849,6 +3967,7 @@ function wireFrame(link, f) {
     data: f.data,
     src: f.sent ? link.gateway.id : known ? c.src : node,
     dst: known ? c.dst : 0,
+    route: f.route,
     wire: true,
   });
 }
@@ -3889,7 +4008,7 @@ class SerialLink {
         );
     }, 3000);
   }
-  accept(line, manager) {
+  accept(line) {
     if (this.closed || serial !== this) return;
     if (!this.gateway) {
       if (performance.now() >= this.deadline) return;
@@ -3898,23 +4017,34 @@ class SerialLink {
       clearTimeout(this.retry);
       clearTimeout(this.timeout);
       this.gateway = gateway;
-      manager.addresses.set(gateway.id, gateway.uid);
-      manager.seen.set(gateway.uid, gateway.id);
-      $('route').value = gateway.route;
+      buildLanes(gateway.route === BOTH ? [1, 2] : [gateway.route], (l, command) => this.send(command, l));
+      lanes[0].bench.addresses.set(gateway.id, gateway.uid);
+      lanes[0].bench.seen.set(gateway.uid, gateway.id);
+      $('route').value = gatewayMode();
+      viewed = num('route') || 1;
       setScope(false);
-      log(addr(gateway.id) + ' geçidi doğrulandı · ' + ROUTES[gateway.route] + ' · ' + this.name, 'ok');
+      log(
+        addr(gateway.id) +
+          ' geçidi doğrulandı · ' +
+          lanes.map((l) => ROUTES[l.route]).join(' + ') +
+          ' · ' +
+          this.name,
+        'ok',
+      );
       scan();
       changeSettings();
       return;
     }
     if (line.startsWith('G') && gatewayResponse(line, this.nonce)) return;
-    if (!wireTrace()) monitor.serial(line, Math.floor((performance.now() - this.epoch) * 1000));
-    manager.ingest(line);
-    // The gateway reports the connector it uses at the moment.
-    const now = manager.nodes.get(this.gateway.id);
-    if (now && now.route <= 2) this.gateway.route = now.route;
+    // T lines come from the second bus of a gateway with both.
+    const l = lanes[line[0] === 'T' && lanes.length > 1 ? 1 : 0];
+    if (!wireTrace()) monitor.serial(line, this.time(), l.route);
+    l.bench.ingest(line);
   }
-  send(line) {
+  time() {
+    return Math.floor((performance.now() - this.epoch) * 1000);
+  }
+  send(line, l) {
     if (!this.gateway && line[0] !== 'Q') return;
     const queuedAt = performance.now();
     this.writes = this.writes
@@ -3924,8 +4054,7 @@ class SerialLink {
         const timer = setTimeout(() => serialLost(this), 1100);
         try {
           await this.writer.write(new TextEncoder().encode(line));
-          if (serial === this && line[0] === 'C' && !wireTrace())
-            monitor.serial(line, Math.floor((performance.now() - this.epoch) * 1000));
+          if (serial === this && l && !wireTrace()) monitor.serial(line, this.time(), l.route);
         } finally {
           clearTimeout(timer);
         }
@@ -3934,7 +4063,7 @@ class SerialLink {
         if (!this.closed) serialLost(this);
       });
   }
-  async listen(manager) {
+  async listen() {
     const decoder = new TextDecoder();
     let fragment = '';
     try {
@@ -3943,7 +4072,7 @@ class SerialLink {
         if (done) break;
         for (const ch of decoder.decode(value, { stream: true })) {
           if (ch === '\n') {
-            this.accept(fragment, manager);
+            this.accept(fragment);
             fragment = '';
           } else if (fragment.length < 106) fragment += ch;
         }
@@ -3976,20 +4105,26 @@ function serialLost(link, reason = 'Seri bağlantı kesildi. Yeniden bağlanın.
   monitor.dirty = true;
   abortedLink = true;
   serial = null;
-  bench.disconnected();
+  for (const l of lanes) l.bench.disconnected();
   scanUntil = 0;
   log(reason, 'error');
   link.close();
   toast(reason);
   paint();
 }
+// Same rule as linux/70-stlink.rules.
+const UDEV = `echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="0483", ATTR{idProduct}=="3748|374b|3752", MODE="0660", GROUP="plugdev", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/70-stlink.rules
+sudo udevadm control --reload-rules
+sudo udevadm trigger --subsystem-match=usb`;
 async function connect(probe = false) {
   if (probe ? !navigator.usb : !navigator.serial) {
     modal(
       probe ? 'WebUSB kullanılamıyor' : 'Web Serial kullanılamıyor',
-      '<p>Paneli bilgisayarınızda Chrome veya Edge ile açın. Güvenli bağlam ve ' +
-        (probe ? 'USB' : 'seri port') +
-        ' erişimi gerekir. Simülasyonu çevrimdışı kullanabilirsiniz.</p>',
+      '<p>Paneli bilgisayarınızda Chromium, Chrome veya Edge ile açın. Firefox ' +
+        (probe ? 'ST-LINK' : 'seri port') +
+        ' bağlantısını desteklemez. Simülasyonu çevrimdışı kullanabilirsiniz.</p>' +
+        '<p>Pardus ve Debian’da Chromium kurmak için terminalde şunu çalıştırın:</p>' +
+        '<pre>sudo apt install chromium</pre>',
     );
     return;
   }
@@ -4011,13 +4146,13 @@ async function connect(probe = false) {
     link.epoch = performance.now();
     serial = link;
     linkName = probe ? 'ST-LINK' : 'Seri port';
-    sim = null;
+    sim = false;
     abortedLink = false;
-    dropEvery = 0;
+    dropEvery = brokenRoute = 0;
     offline.clear();
-    bench = new Coordinator((line) => link.send(line), log, record, size);
+    buildLanes([1], () => {}); // Until N01 tells which buses it has.
     lastClock = performance.now();
-    link.listen(bench);
+    link.listen();
     scanUntil = 0;
     log(
       probe
@@ -4031,12 +4166,24 @@ async function connect(probe = false) {
       if (probe) {
         // SecurityError and NetworkError mean another program or a missing driver.
         const taken = ['SecurityError', 'NetworkError', 'InvalidStateError'].includes(e.name);
+        const linux = taken && /Linux/.test(navigator.userAgent);
         const text = taken
-          ? 'ST-LINK açılamadı. STM32CubeProgrammer, CubeIDE veya IAR açıksa kapatın. Windows’ta ST-LINK USB sürücüsünü kurun.'
+          ? 'ST-LINK açılamadı. STM32CubeProgrammer, CubeIDE, OpenOCD veya IAR açıksa kapatın.' +
+            (linux ? '' : ' Windows’ta ST-LINK USB sürücüsünü kurun.')
           : e.message;
         log(text + (taken ? ' (' + e.message + ')' : ''), 'error');
-        modal('ST-LINK bağlantısı kurulamadı', '<p id="linkError"></p>');
+        modal(
+          'ST-LINK bağlantısı kurulamadı',
+          '<p id="linkError"></p>' +
+            (linux
+              ? '<p>Linux, USB aygıtlarına erişim için bir kez izin tanımlanmasını ister. Terminalde şunu çalıştırın, sonra ST-LINK’i çıkarıp yeniden takın:</p><pre id="udev"></pre><button class="btn" id="copyUdev">Komutu kopyala</button>'
+              : ''),
+        );
         set('linkError', text);
+        if (linux) {
+          set('udev', UDEV);
+          $('copyUdev').onclick = () => copyText(UDEV);
+        }
       } else {
         log('Seri port açılamadı. ' + e.message, 'error');
         toast('Seri port açılamadı.');
@@ -4058,45 +4205,48 @@ $('port').onclick = async () => {
   paint();
   await prior.close();
   connecting = false;
-  bench.disconnected();
+  for (const l of lanes) l.bench.disconnected();
   log(prior.name + ' bağlantısı kapatıldı. Simülasyona dönmek için ağ ayarlarını açın.');
   paint();
 };
 $('setup').onsubmit = (e) => {
   e.preventDefault();
-  if (
-    bench.busy ||
-    abortedLink ||
-    connecting ||
-    scanUntil ||
-    (!sim && (!serial?.gateway || num('route') !== serial.gateway.route))
-  )
+  if ($('start').disabled || busy() || abortedLink || connecting || scanUntil || (!sim && !serial?.gateway))
     return;
-  try {
-    bench.start(config());
-    if (monitor.endSnapshot) monitor.freeze(false);
-    if (
-      (sim || wireTrace()) &&
-      monitor.firstTest &&
-      !monitor.snapshot &&
-      $('filter').value === 'all' &&
-      !$('query').value
-    ) {
-      $('filter').value = 'data';
-      monitor.dirty = true;
-    }
-    monitor.firstTest = false;
-    monitor.runStart = monitor.total;
+  const trouble = new Map(used().map((l) => [l, problem(l)]));
+  if (!used().some((l) => !trouble.get(l))) return;
+  if (monitor.endSnapshot) monitor.freeze(false);
+  if (
+    (sim || wireTrace()) &&
+    monitor.firstTest &&
+    !monitor.snapshot &&
+    $('filter').value === 'all' &&
+    !$('query').value
+  ) {
+    $('filter').value = 'data';
     monitor.dirty = true;
-    setScope(false);
-  } catch (err) {
-    toast(err.message);
-    log(err.message, 'warn');
   }
+  monitor.firstTest = false;
+  monitor.runStart = monitor.total;
+  monitor.dirty = true;
+  // A bus that is not ready must neither delay nor stop the other one.
+  for (const l of used()) {
+    l.bench.clear();
+    l.bench.phase = 'idle';
+    l.note = trouble.get(l);
+    try {
+      if (!l.note) l.bench.start(config(l.route));
+    } catch (err) {
+      l.note = err.message;
+    }
+    if (l.note) log(busName(l.route) + ' başlatılmadı. ' + l.note, 'warn');
+  }
+  if (!shown().bench.busy) viewed = used().find((l) => l.bench.busy)?.route ?? viewed;
+  setScope(false);
   paint();
 };
 $('stop').onclick = () => {
-  bench.stop('', true);
+  for (const l of lanes) l.bench.stop('', true);
   paint();
 };
 
@@ -4108,20 +4258,18 @@ function details(rows) {
 function statusId(id) {
   return '0x' + (0x100 + id).toString(16).toUpperCase().padStart(3, '0');
 }
-function inventoryReady() {
-  return (
-    !!serial?.gateway &&
-    !bench.busy &&
-    !scanUntil &&
-    !bench.check(config(), true) &&
-    serial.gateway.id <= size &&
-    bench.visible(serial.gateway.id)?.uid === serial.gateway.uid
+function inventoryLane() {
+  if (!serial?.gateway || busy() || scanUntil) return null;
+  const { id, uid } = serial.gateway;
+  return lanes.find(
+    (l) => !l.bench.check({ route: l.route }, true) && id <= size && l.bench.visible(id)?.uid === uid,
   );
 }
+const stateText = (n) => ERRORS[n.error] || (n.off ? 'Bus-off' : STATES[n.state]);
 function refreshAddresses() {
   if (!$('dialog').open || !$('deviceRows')) return;
   const gateway = serial?.gateway?.id ?? 1;
-  const valid = inventoryReady();
+  const valid = !!inventoryLane();
   $('getInventory').disabled = !valid;
   set(
     'addressHint',
@@ -4129,24 +4277,25 @@ function refreshAddresses() {
       ? 'Sanal ağ · UID değerleri örnektir. Gerçek kart listesi için seri porta bağlanın.'
       : valid
         ? 'Tüm kartlar görüldü. UID listesini yerel envanter olarak indirebilirsiniz.'
-        : bench.conflict || 'UID kaydı için geçidi bağlayın ve tüm adresleri doğrulayın.',
+        : lanes.map((l) => l.bench.conflict).find(Boolean) || 'UID kaydı için geçidi bağlayın ve tüm adresleri doğrulayın.',
   );
-  for (const id of bench.ids) {
-    const n = bench.visible(id);
+  for (const id of lanes[0].bench.ids) {
+    const at = lanes.filter((l) => l.bench.visible(id));
+    const n = at[0]?.bench.visible(id);
     const row = $('dev' + id);
     if (!row) return;
     const values = [
       addr(id),
       id === gateway ? 'Geçit' : 'Düğüm',
       statusId(id),
-      n ? ROUTES[n.route].split(' · ')[0] : '—',
+      at.map((l) => busName(l.route)).join(' + ') || '—',
       n ? n.uid.match(/.{8}/g).join(' ') : '—',
-      n ? ERRORS[n.error] || STATES[n.state] : 'Yok',
+      at.map((l) => stateText(l.bench.visible(id))).join(' / ') || 'Yok',
     ];
     values.forEach((v, k) => {
       if (row.cells[k].textContent !== v) row.cells[k].textContent = v;
     });
-    row.className = healthy(n) ? '' : 'bad';
+    row.className = at.length && at.every((l) => readyOn(l, id)) ? '' : 'bad';
   }
 }
 $('addressBook').onclick = () => {
@@ -4157,17 +4306,18 @@ $('addressBook').onclick = () => {
       '</tr></thead><tbody id="deviceRows"></tbody></table></div>' +
       '<div class="row"><span class="small">Yönetim · 0x060</span><button class="btn right" id="getInventory" disabled>UID listesini indir</button></div>',
   );
-  for (const id of bench.ids) {
+  for (const id of lanes[0].bench.ids) {
     const tr = $('deviceRows').insertRow();
     tr.id = 'dev' + id;
     for (let i = 0; i < 6; i++) tr.insertCell();
   }
   $('getInventory').onclick = () => {
-    if (!inventoryReady()) return;
+    const l = inventoryLane();
+    if (!l) return;
     const lines = ['id,uid,route,gateway'];
-    for (const id of bench.ids) {
-      const n = bench.visible(id);
-      lines.push([id, n.uid, n.route, Number(id === serial.gateway.id)].join(','));
+    for (const id of l.bench.ids) {
+      const n = l.bench.visible(id);
+      lines.push([id, n.uid, serial.gateway.route, Number(id === serial.gateway.id)].join(','));
     }
     downloadText(lines.join('\r\n') + '\r\n', 'inventory.csv');
   };
@@ -4175,7 +4325,8 @@ $('addressBook').onclick = () => {
 };
 
 function nodeInfo(id) {
-  const n = bench.visible(id),
+  const on = lanes.filter((l) => l.bench.visible(id)),
+    n = on[0]?.bench.visible(id),
     down = offline.has(id);
   modal(
     'Düğüm ' + pad(id),
@@ -4183,15 +4334,22 @@ function nodeInfo(id) {
       ? details([
           ['Rol', id === (serial?.gateway?.id ?? 1) ? 'Ağ geçidi' : 'Düğüm'],
           ['Durum kimliği', statusId(id)],
-          ['Durum', ERRORS[n.error] || STATES[n.state]],
-          ['Profil', ROUTES[n.route]],
-          ['Veri hızı', n.rate + ' Mbit/s'],
-          ['TEC / REC', n.tec + ' / ' + n.rec],
-          ['TX / RX', fmt(n.tx) + ' / ' + fmt(n.rx)],
           ['UID', n.uid.match(/.{8}/g).join(' ')],
-        ])
+        ]) +
+        on
+          .map((l) => {
+            const v = l.bench.visible(id);
+            return details([
+              ['Kanal', ROUTES[v.route]],
+              ['Durum', stateText(v)],
+              ['Veri hızı', v.rate + ' Mbit/s'],
+              ['TEC / REC', v.tec + ' / ' + v.rec],
+              ['TX / RX', fmt(v.tx) + ' / ' + fmt(v.rx)],
+            ]);
+          })
+          .join('')
       : '<p>Düğüm yanıt vermiyor.</p>') +
-      (!bench.busy && healthy(n)
+      (!busy() && on.some((l) => readyOn(l, id))
         ? '<div class="pair"><button id="pickSrc" class="btn tx">Kaynak seç</button><button id="pickDst" class="btn rx">Hedef seç</button></div>'
         : '') +
       (sim
@@ -4215,57 +4373,66 @@ function nodeInfo(id) {
     $('toggleNode').onclick = () => {
       if (down) offline.delete(id);
       else offline.add(id);
-      sim.online(id, down);
+      for (const l of lanes) if (id === 1 || l.route !== brokenRoute) l.sim.online(id, down);
       closeModal();
       log(addr(id) + (down ? ' yeniden bağlandı.' : ' bağlantısı kesildi.'), 'warn');
       if (!down) {
-        bench.nodes.delete(id);
-        if (id === 1) bench.nodes.clear();
+        for (const { bench } of lanes) id === 1 ? bench.nodes.clear() : bench.nodes.delete(id);
       }
       paint();
     };
 }
-$('detail').onclick = () => {
-  const s = bench.sample,
-    c = bench.cfg || config(),
-    r = bench.result;
+function laneDetails(l) {
+  const { sample: s, result: r } = l.bench,
+    c = l.bench.cfg || config(l.route);
+  return details([
+    ['Kanal', ROUTES[l.route]],
+    ['Yön', addr(c.src) + ' → ' + addr(c.dst)],
+    ['Nominal / veri', '500 kbit/s · ' + c.rate + ' Mbit/s'],
+    ['Yük', c.len + ' bayt · ' + PATTERNS[c.pattern]],
+    ['Tekrar / bozuk', fmt(s.duplicate) + ' / ' + fmt(s.corrupt)],
+    ['Tepe TEC / REC', s.tec + ' / ' + s.rec],
+    ['Bus-off gözlendi', s.off ? 'Evet' : 'Hayır'],
+    ['Geçersiz seri satır', l.bench.bad],
+    [
+      'Kayıp oranı',
+      r && r.tx && r.lost != null
+        ? '%' + ((100 * r.lost) / r.tx).toLocaleString('tr-TR', { maximumFractionDigits: 5 })
+        : '—',
+    ],
+    ['Kaynak süresi', s.txUS != null ? fmt(s.txUS) + ' µs' : '—'],
+  ]);
+}
+$('detail').onclick = () =>
   modal(
     'Test ayrıntıları',
-    details([
-      ['Yön', addr(c.src) + ' → ' + addr(c.dst)],
-      ['Profil', ROUTES[c.route]],
-      ['Nominal / veri', '500 kbit/s · ' + c.rate + ' Mbit/s'],
-      ['Yük', c.len + ' bayt · ' + PATTERNS[c.pattern]],
-      ['Tekrar / bozuk', fmt(s.duplicate) + ' / ' + fmt(s.corrupt)],
-      ['Tepe TEC / REC', s.tec + ' / ' + s.rec],
-      ['Bus-off gözlendi', s.off ? 'Evet' : 'Hayır'],
-      ['Geçersiz seri satır', bench.bad],
-      [
-        'Kayıp oranı',
-        r && r.tx && r.lost != null
-          ? '%' + ((100 * r.lost) / r.tx).toLocaleString('tr-TR', { maximumFractionDigits: 5 })
-          : '—',
-      ],
-      ['Kaynak süresi', s.txUS != null ? fmt(s.txUS) + ' µs' : '—'],
-    ]) +
+    used().map(laneDetails).join('') +
       '<p>TX, kaynağın kuyruğa aldığı paketleri gösterir. Kayıp, tüm düğümlerin duruş onayından sonra geçerli RX ile karşılaştırılarak hesaplanır. TEC ve REC örneklenmiş en yüksek değerlerdir.</p>',
   );
-};
 $('lab').onclick = () => {
-  if (bench.busy) return;
+  if (busy()) return;
   modal(
     sim ? 'Simülasyon ayarları' : 'Ağ ayarları',
     '<label>Beklenen düğüm sayısı<input id="size" type="number" min="2" max="40" value="' +
       size +
       '"></label>' +
       (sim
-        ? '<label>Paket kaybı<select id="drops"></select></label><p>Sanal ağ ayarları uygulandığında tüm düğümler yeniden başlatılır. Fiziksel hat gecikmesi ve parazit modellenmez.</p>'
-        : '<p>Adresler N01’den başlayarak artar. Hazır HEX paketinde geçit N01’dir. UART4 profili karttan okunur. Anahtar ve yazılım profilleri aynı olmalıdır.</p>') +
+        ? '<label>Paket kaybı<select id="drops"></select></label><label>Kablosu takılı olmayan kanal<select id="broken"></select></label><p>Sanal ağ ayarları uygulandığında tüm düğümler yeniden başlatılır. Fiziksel hat gecikmesi ve parazit modellenmez.</p>'
+        : '<p>Adresler N01’den başlayarak artar. Hazır HEX paketinde geçit N01’dir. Kanallar karttan okunur. Bütün kartlar aynı klasörden programlanmalıdır.</p>') +
       '<button class="primary" id="applyLab">Uygula</button><button class="btn" id="resetNet">' +
       (abortedLink ? 'Simülasyona dön' : 'Ağı sıfırla') +
       '</button>',
   );
-  if (sim)
+  if (sim) {
+    options(
+      'broken',
+      [
+        [0, 'Yok'],
+        [1, 'FDCAN1'],
+        [2, 'FDCAN2'],
+      ],
+      brokenRoute,
+    );
     options(
       'drops',
       [
@@ -4277,18 +4444,22 @@ $('lab').onclick = () => {
       ],
       dropEvery,
     );
+  }
   $('applyLab').onclick = () => {
     if (!$('size').reportValidity() || num('size') < 2) return;
     grid(num('size'));
     closeModal();
     if (sim) {
       dropEvery = num('drops');
+      brokenRoute = num('broken');
       offline.clear();
       setupSim();
       if (dropEvery) log('Her ' + dropEvery + ' paketten biri düşürülecek.', 'warn');
     } else {
-      bench.size = size;
-      bench.ids = Array.from({ length: size }, (_, i) => i + 1);
+      for (const { bench } of lanes) {
+        bench.size = size;
+        bench.ids = Array.from({ length: size }, (_, i) => i + 1);
+      }
       changeSettings();
       scan();
     }
@@ -4296,14 +4467,13 @@ $('lab').onclick = () => {
   $('resetNet').onclick = () => {
     closeModal();
     if (sim || abortedLink) {
-      dropEvery = 0;
+      dropEvery = brokenRoute = 0;
       offline.clear();
       setupSim();
     } else {
       if (!serial?.gateway) return;
-      issueCommand(OP.RESET);
-      bench.clear();
-      bench.phase = 'idle';
+      for (const l of lanes) l.bench.command(OP.RESET);
+      changeSettings();
       log('Tüm düğümlere sıfırlama komutu gönderildi.', 'warn');
       scan();
     }
@@ -4313,12 +4483,12 @@ $('help').onclick = () =>
   modal(
     'Kısa kılavuz',
     '<p><strong>1 · Ağı seçin</strong><br>Simülasyon 40 sanal kartla başlar. Ağ ayarlarından kart sayısını ve yapay paket kaybını değiştirebilirsiniz.</p>' +
-      '<p><strong>2 · Uçları belirleyin</strong><br>Düğüm numarasına tıklayıp kaynak veya hedef seçin. Veri hızı tüm hatta uygulanır. Nominal hız 500 kbit/s olarak kalır.</p>' +
+      '<p><strong>2 · Uçları belirleyin</strong><br>Düğüm numarasına tıklayıp kaynak veya hedef seçin. Kanal olarak FDCAN1 + FDCAN2 seçiliyse iki hat aynı testte birlikte çalışır, her birinin hızı ayrı seçilir. Kablosu takılı olmayan kanal başlatılmaz ve diğerini etkilemez. Veri hızı o hattaki tüm kartlara uygulanır. Nominal hız 500 kbit/s olarak kalır.</p>' +
       '<p><strong>3 · Özel veri</strong><br>Özel HEX deseninde baytları 01 AF 0C gibi girin. Boyutla eşleşmeyen veri gönderilmez. Bit grafiği yükün mantıksal önizlemesidir. Fiziksel sinyal veya bit doldurma gösterilmez.</p>' +
       '<p><strong>4 · Mesaj izleme</strong><br>Bir satıra tıklayarak tüm baytları açın. Görüntüyü dondurmak trafiği durdurmaz. Tampon en son 5.000 kaydı saklar. Test verisi ve Kayıplar filtreleri son testi gösterir. ST-LINK bağlantısında N01 kartının hatta gördüğü gerçek CAN çerçeveleri görünür. UART4 bağlantısında yalnızca geçit komut ve durum kayıtları vardır.</p>' +
       '<p><strong>5 · Testi çalıştırın</strong><br>Tüm kartlar onay verince veri akışı başlar. Sekmeyi ön planda tutun. Sonuçları Test geçmişi bölümünden CSV olarak indirin.</p>' +
       '<p><strong>Mesajın ulaştığını doğrulama</strong><br>TX kuyruğu kaynağın gönderime verdiği, Alınan RX ise hedef kartın sırasını ve tüm baytlarını doğruladığı paketleri sayar. TX ile RX eşit, kayıp 0 ise paketlerin tamamı hedefe doğru ulaşmıştır.</p>' +
-      '<p><strong>ST-LINK bağlantısı</strong><br>ST-LINK/V2’yi N01 kartının programlama konnektörüne takın. SWCLK, SWDIO ve GND yeterlidir. Kart kendi beslemesiyle çalışmalıdır. STM32CubeProgrammer, CubeIDE ve IAR kapalı olmalıdır. İşlemci durdurulmaz.</p>' +
+      '<p><strong>ST-LINK bağlantısı</strong><br>ST-LINK/V2’yi N01 kartının programlama konnektörüne takın. SWCLK, SWDIO ve GND yeterlidir. Kart kendi beslemesiyle çalışmalıdır. STM32CubeProgrammer, CubeIDE, OpenOCD ve IAR kapalı olmalıdır. Pardus ve Debian’da Chromium kullanın ve USB iznini bir kez tanımlayın (linux klasörü). İşlemci durdurulmaz.</p>' +
       '<p><strong>UART4 bağlantısı</strong><br>N01 üzerinde UART4, 115200 8N1. PC10 (TX) → adaptör RX, PC11 (RX) ← adaptör TX ve ortak GND. Yalnızca 3,3 V mantık kullanın. MCP2518FD MISO hattı yüksek empedansta veya ayrılmış olmalıdır. SPI profilleri şu an sadece simülasyonda kullanılabilir. Panel donanım anahtarını değiştirmez.</p>',
   );
 
@@ -4332,12 +4502,13 @@ function graph() {
     canvas.width = Math.round(w * ratio);
     canvas.height = Math.round(h * ratio);
   }
+  const { bench, route } = shown();
   const g = canvas.getContext('2d');
   g.setTransform(ratio, 0, 0, ratio, 0, 0);
   g.clearRect(0, 0, w, h);
   show('cursorText', false);
   if ($('bits').getAttribute('aria-pressed') === 'true') {
-    const c = bench.cfg || config();
+    const c = bench.cfg || config(route);
     const bytes = preview(c);
     bitPage = Math.max(0, Math.min(bitPage, Math.ceil(c.len / 8) - 1));
     const offset = bitPage * 8;
@@ -4417,16 +4588,129 @@ function graph() {
   plot('rx', '#e88116', [6, 5]);
   g.restore();
 }
+// Why a bus cannot start now. Common settings are reported for every bus.
+function problem(l) {
+  const c = config(l.route);
+  return validate(c, size) || l.bench.check(c, true);
+}
+function overall() {
+  const list = used(),
+    running = list.filter((l) => l.bench.busy);
+  if (running.length) {
+    const same = running.every((l) => l.bench.phase === running[0].bench.phase);
+    return [phaseText[same ? running[0].bench.phase : 'running'], 'good'];
+  }
+  const results = list.flatMap((l) => l.bench.result || []);
+  if (!results.length) return [phaseText.idle, ''];
+  const outcome = results[0].outcome;
+  if (results.length === list.length && results.every((r) => r.outcome === outcome))
+    return [outcome, { Tamamlandı: 'good', Doğrulanamadı: 'bad' }[outcome] || 'warn'];
+  return results.some((r) => r.outcome === 'Tamamlandı')
+    ? ['Kısmen tamamlandı', 'warn']
+    : ['Doğrulanamadı', 'bad'];
+}
+function paintLane(route) {
+  const l = used().find((x) => x.route === route || x.route === route + 2);
+  show('lane' + route, !!l);
+  if (!l) return;
+  const { sample: s, result: r, phase, cfg } = l.bench;
+  const c = cfg || config(l.route);
+  set2($('lane' + route).cells[0], busName(l.route));
+  const lossy = r && (r.lost || r.corrupt || r.duplicate);
+  tag(
+    'phase' + route,
+    l.note ? 'Başlatılmadı' : r ? r.outcome : phaseText[phase],
+    phase === 'fault'
+      ? 'bad'
+      : l.note || lossy || phase === 'stopped'
+        ? 'warn'
+        : l.bench.busy || r
+          ? 'good'
+          : '',
+  );
+  const values = {
+    tx: fmt(s.tx),
+    rx: fmt(s.rx),
+    loss: r?.lost != null ? fmt(r.lost) : '—',
+    speed:
+      s.txUS && s.txUS < 0xffffffff
+        ? ((s.tx * 8 * c.len) / s.txUS).toLocaleString('tr-TR', { maximumSignificantDigits: 3 })
+        : '—',
+    tec: s.tec + ' / ' + s.rec,
+    // Without a test this is the present state of the gateway's own port.
+    busOff: s.off || (!cfg && l.bench.visible(1)?.off) ? 'Evet' : r?.issue || !cfg ? '—' : 'Hayır',
+  };
+  for (const [key, text] of Object.entries(values)) set(key + route, text);
+  $('loss' + route).className = r?.lost ? 'bad' : '';
+  $('busOff' + route).className = values.busOff === 'Evet' ? 'bad' : '';
+}
+function set2(el, text) {
+  if (el.textContent !== text) el.textContent = text;
+}
+function paintNodes(c) {
+  const list = used(),
+    pair = list.length > 1;
+  $('nodes').classList.toggle('dual', pair);
+  const counts = list.map((l) => l.bench.ids.filter((i) => readyOn(l, i)).length);
+  tag(
+    'online',
+    pair
+      ? list.map((l, i) => busName(l.route) + ' ' + counts[i] + '/' + size).join(' · ')
+      : counts[0] + ' / ' + size + ' aktif',
+    counts.every((n) => n === size) ? 'good right' : 'warn right',
+  );
+  for (let i = 1; i <= size; i++) {
+    const b = $('node' + i);
+    const nodes = list.map((l) => l.bench.visible(i));
+    const style =
+      'node' +
+      (i === c.src ? ' source' : i === c.dst ? ' target' : '') +
+      (nodes.every((n) => !n) ? ' off' : nodes.some((n) => n && !healthy(n)) ? ' fault' : '');
+    if (b.className !== style) b.className = style;
+    nodes.forEach((n, k) => {
+      const dot = b.children[k],
+        look = 'dot' + (k ? ' second' : '') + (!n ? ' gone' : healthy(n) ? '' : ' wrong');
+      if (dot.className !== look) dot.className = look;
+    });
+    const title =
+      'Düğüm ' +
+      pad(i) +
+      (i === c.src ? ' · Kaynak' : i === c.dst ? ' · Hedef' : '') +
+      nodes
+        .map(
+          (n, k) =>
+            ' · ' +
+            (pair ? busName(list[k].route) + ' ' : '') +
+            (n ? stateText(n) + ' ' + n.rate + ' Mbit/s' : 'Çevrimdışı'),
+        )
+        .join('');
+    if (b.title !== title) {
+      b.title = title;
+      b.setAttribute('aria-label', title);
+    }
+  }
+}
 function paint() {
-  if (!bench) return;
-  const busy = bench.busy,
-    c = config(),
-    s = bench.sample,
-    r = bench.result;
+  if (!lanes.length) return;
+  const working = busy(),
+    list = used(),
+    view = shown(),
+    c = config(view.route);
   const wired = !!serial;
   const probing = wired && !serial.gateway;
+  const pair = list.length > 1;
   $('route').disabled = !sim && !serial?.gateway;
-  for (const o of $('route').options) o.disabled = !sim && o.value > 2;
+  for (const o of $('route').options)
+    o.disabled = Number(o.value) === BOTH ? !canPair() : !sim && !lane(Number(o.value));
+  for (const n of [1, 2]) {
+    const on = list.some((l) => l.route % 2 === n % 2);
+    show('rateRow' + n, on);
+    show('rates' + n, on);
+    set('bitrate' + n, pair ? 'FDCAN' + n + ' veri hızı' : 'Veri hızı');
+    $('view' + n).setAttribute('aria-pressed', view.route === n);
+    paintLane(n);
+  }
+  show('views', pair);
   $('lab').className = wired ? 'wired' : '';
   $('lab').querySelector('span').textContent = sim
     ? 'Simülasyon'
@@ -4443,7 +4727,9 @@ function paint() {
   set(
     'footerMode',
     sim
-      ? 'Sanal ağ · Fiziksel ölçüm yapılmıyor' + (dropEvery ? ' · Kayıp 1/' + dropEvery : '')
+      ? 'Sanal ağ · Fiziksel ölçüm yapılmıyor' +
+          (dropEvery ? ' · Kayıp 1/' + dropEvery : '') +
+          (brokenRoute ? ' · ' + busName(brokenRoute) + ' kablosu yok' : '')
       : wired
         ? probing
           ? serial.name + ' geçidi aranıyor…'
@@ -4453,23 +4739,15 @@ function paint() {
             (wireTrace() ? ' · ' + serial.port.probe.name + ' · SWD' : ' · 115200 bit/s · 8N1')
         : 'Seri port kapalı',
   );
-  $('lab').disabled =
-    $('defaults').disabled =
-    $('port').disabled =
-    $('swd').disabled =
-    $('fields').disabled =
-      busy || connecting;
-  $('past').disabled = busy;
-  $('lab').disabled = busy || connecting || probing;
-  $('defaults').disabled = busy || connecting || probing;
-  $('scan').disabled = busy || abortedLink || connecting || probing || !!scanUntil;
-  $('fast').disabled = c.route % 2 === 0;
-  show('rateNote', $('fast').disabled);
-  const count = bench.ids.filter((i) => healthy(bench.visible(i))).length;
-  $('shuffle').disabled = count < 2;
-  set('channel', ROUTES[c.route]);
+  $('port').disabled = $('swd').disabled = $('fields').disabled = working || connecting;
+  $('past').disabled = working;
+  $('lab').disabled = $('defaults').disabled = working || connecting || probing;
+  $('scan').disabled = working || abortedLink || connecting || probing || !!scanUntil;
+  $('shuffle').disabled = readyNodes().length < 2;
+  set('channel', list.map((l) => ROUTES[l.route]).join(' + '));
   const isCustom = c.pattern === 4;
-  const display = preview(bench.cfg || c);
+  const run = view.bench.cfg;
+  const display = preview(run || c);
   $('payload').readOnly = !isCustom;
   const wanted = isCustom ? customText : dumpBytes(display);
   if ($('payload').value !== wanted) $('payload').value = wanted;
@@ -4481,81 +4759,48 @@ function paint() {
       ? !c.payload
         ? 'Baytları 00–FF biçiminde girin'
         : 'Sabit veri · MSB önce'
-      : c.pattern === 3 && !bench.cfg
+      : c.pattern === 3 && !run
         ? 'Örnek · Oturumda değişir'
         : 'İlk paketin önizlemesi',
   );
   set('hexCount', display.length + ' / ' + c.len + ' B');
-  set('tec', s.tec + ' / ' + s.rec);
-  set('busOff', s.off ? 'Evet' : r?.issue || !bench.cfg ? '—' : 'Hayır');
-  $('busOff').className = s.off ? 'bad' : '';
-  $('busOff').title = 'Örneklenen durum mesajlarına göre';
+  paintNodes(c);
+  tag('phase', ...overall());
 
-  tag('online', count + ' / ' + size + ' aktif', count === size ? 'good right' : 'warn right');
-  for (const i of bench.ids) {
-    const n = bench.visible(i),
-      b = $('node' + i);
-    const style =
-      'node' +
-      (i === c.src ? ' source' : i === c.dst ? ' target' : '') +
-      (!n ? ' off' : !healthy(n) ? ' fault' : '');
-    if (b.className !== style) b.className = style;
-    const title =
-      'Düğüm ' +
-      pad(i) +
-      (i === c.src ? ' · Kaynak' : i === c.dst ? ' · Hedef' : '') +
-      ' · ' +
-      (n ? (ERRORS[n.error] || STATES[n.state]) + ' · ' + n.rate + ' Mbit/s' : 'Çevrimdışı');
-    if (b.title !== title) {
-      b.title = title;
-      b.setAttribute('aria-label', title);
-    }
-  }
-  const hasErrors = r && (r.lost || r.corrupt || r.duplicate);
-  tag(
-    'phase',
-    r ? r.outcome : phaseText[bench.phase],
-    bench.phase === 'fault'
-      ? 'bad'
-      : hasErrors || bench.phase === 'stopped'
-        ? 'warn'
-        : busy || r
-          ? 'good'
-          : '',
-  );
-  for (const k of ['tx', 'rx', 'loss', 'speed']) {
-    const val = {
-      tx: fmt(s.tx),
-      rx: fmt(s.rx),
-      loss: r?.lost != null ? fmt(r.lost) : '—',
-      speed:
-        s.txUS && s.txUS < 0xffffffff
-          ? ((s.tx * 8 * c.len) / s.txUS).toLocaleString('tr-TR', { maximumSignificantDigits: 3 })
-          : '—',
-    }[k];
-    set(k, val);
-    $(k).className = (val.length > 7 ? 'compact ' : '') + (k === 'loss' && r?.lost ? 'bad' : '');
-  }
-  const problems = probing
+  // One bus with a problem does not lock the other one.
+  const common = probing
     ? serial.name + ' yanıtı bekleniyor.'
     : abortedLink
       ? 'Ağ geçidi bağlı değil. Yeniden bağlanın veya ağ ayarlarından simülasyona dönün.'
-      : !sim && c.route !== serial?.gateway?.route
-        ? 'Profil ağ geçidiyle eşleşmiyor.'
-        : validate(c, size) || bench.check(c, true);
-  const alert = busy ? bench.issue : r?.issue || (!scanUntil ? problems : '');
+      : validate(c, size);
+  const trouble = list.map((l) => {
+    if (common) return '';
+    const { bench, note } = l;
+    if (working) return bench.issue || note;
+    return note || bench.result?.issue || (scanUntil || bench.result ? '' : problem(l));
+  });
+  const free = !common && list.some((l) => !problem(l));
+  let alert = common || trouble.map((t, i) => t && (pair ? busName(list[i].route) + ' · ' : '') + t);
+  if (Array.isArray(alert)) {
+    alert = alert.filter(Boolean).join('\n');
+    if (alert && pair && free && !working && !list.some((l) => l.bench.result))
+      alert += '\nTest başlatılırsa yalnızca hazır olan kanal veri gönderir.';
+  }
   show('alert', !!alert);
-  set('alert', alert || '');
+  set('alert', alert);
   const estimate = c.count ? 1 + ((c.count - 1) * c.interval) / 1000 : 0;
-  const pct = Math.min(1, s.tx / c.count || 0);
+  const part = list.filter((l) => l.bench.cfg);
+  const pct = part.length
+    ? part.reduce((sum, l) => sum + Math.min(1, l.bench.sample.tx / l.bench.cfg.count), 0) / part.length
+    : 0;
   $('progress').value = pct;
   set('estimate', '%' + Math.floor(100 * pct));
-  set('time', timeLabel(bench.duration()));
+  set('time', timeLabel(Math.max(...list.map((l) => l.bench.duration()))));
   set('expectedTime', timeLabel(estimate));
-  $('start').disabled = busy || connecting || !!problems || !!scanUntil;
-  $('stop').disabled = !busy || bench.phase === 'stopping';
+  $('start').disabled = working || connecting || !free || !!scanUntil;
+  $('stop').disabled = !lanes.some((l) => l.bench.busy && l.bench.phase !== 'stopping');
   drawMonitor();
-  $('export').disabled = !r;
+  $('export').disabled = working || !list.some((l) => l.bench.result);
   refreshAddresses();
   graph();
 }
@@ -4566,37 +4811,32 @@ setupSim();
 window.addEventListener('resize', () => graph());
 document.fonts.ready.then(graph);
 window.addEventListener('pagehide', () => {
-  if (bench.busy) bench.stop('Panel kapatıldı.');
+  for (const { bench } of lanes) if (bench.busy) bench.stop('Panel kapatıldı.');
 });
 setInterval(() => {
   const now = performance.now(),
     dt = Math.floor(now - lastClock);
   lastClock += dt;
   const passed = sim ? Math.min(dt, 3000) : dt;
-  if (sim) sim.step(passed);
-  bench.tick(bench.now + passed);
-  if (scanUntil && bench.now >= scanUntil) {
-    scanUntil = 0;
-    const actual = serial?.gateway?.route;
-    if (actual && num('route') !== actual) {
-      $('route').value = actual;
-      changeSettings();
-      const text = 
-        'N01 kanalı değiştirmedi. İki kanal için kartlara FDCAN1-2 klasöründeki HEX dosyalarını yükleyin.';
-      log(text, 'warn');
-      toast(text);
-    }
-    const found = bench.ids.filter((i) => healthy(bench.visible(i))).length;
-    log(
-      'Ağ taraması tamamlandı · ' + found + ' / ' + size + ' düğüm aktif.',
-      found === size ? 'ok' : 'warn',
-    );
+  for (const l of lanes) {
+    if (sim) l.sim.step(passed);
+    l.bench.tick(l.bench.now + passed);
   }
-  // Boards appear by themselves after the cable or power has been moved.
-  if (serial?.gateway && !bench.busy && !scanUntil && now - lastSearch > 2500) {
+  if (scanUntil && clock() >= scanUntil) {
+    scanUntil = 0;
+    for (const l of used()) {
+      const found = l.bench.ids.filter((i) => readyOn(l, i)).length;
+      log(
+        busName(l.route) + ' taraması tamamlandı · ' + found + ' / ' + size + ' düğüm aktif.',
+        found === size ? 'ok' : 'warn',
+      );
+    }
+  }
+  // Boards appear by themselves after a cable or the power has been connected.
+  if (serial?.gateway && !busy() && !scanUntil && now - lastSearch > 2500) {
     lastSearch = now;
-    if (bench.ids.some((i) => !bench.visible(i)))
-      bench.send(request(OP.SCAN, { route: num('route') }));
+    for (const l of used())
+      if (l.bench.ids.some((i) => !l.bench.visible(i))) l.bench.command(OP.SCAN, { route: l.route });
   }
   if (now - lastPaint > 160) {
     paint();
