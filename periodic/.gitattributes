@@ -1,0 +1,2 @@
+hex/**/*.hex -text
+hex/manifest.csv -text

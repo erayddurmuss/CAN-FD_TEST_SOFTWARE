@@ -21,7 +21,11 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#if defined(PERIODIC_FDCAN) && PERIODIC_FDCAN
+#include "periodic.h"
+#else
 #include "bench_board.h"
+#endif
 
 /* USER CODE END Includes */
 
@@ -101,12 +105,16 @@ int main(void)
   stb.Pin = CAN2_STB_Pin;
   HAL_GPIO_Init(CAN2_STB_GPIO_Port, &stb);
 
+#if defined(PERIODIC_FDCAN) && PERIODIC_FDCAN
+  if (!periodic_clock_init()) Error_Handler();
+#else
   /* USER CODE END Init */
 
   /* Configure the system clock */
   SystemClock_Config();
 
   /* USER CODE BEGIN SysInit */
+#endif
 
   /* USER CODE END SysInit */
 
@@ -117,7 +125,11 @@ int main(void)
   MX_SPI1_Init();
   MX_SPI3_Init();
   /* USER CODE BEGIN 2 */
+#if defined(PERIODIC_FDCAN) && PERIODIC_FDCAN
+  periodic_init();
+#else
   bench_board_init();
+#endif
 
   /* USER CODE END 2 */
 
@@ -128,7 +140,11 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+#if defined(PERIODIC_FDCAN) && PERIODIC_FDCAN
+    periodic_poll();
+#else
     bench_board_poll();
+#endif
   }
   /* USER CODE END 3 */
 }
@@ -308,7 +324,11 @@ static void MX_SPI1_Init(void)
 {
 
   /* USER CODE BEGIN SPI1_Init 0 */
+#if defined(PERIODIC_FDCAN) && PERIODIC_FDCAN
+  return;
+#else
   if (bench_board_config.route != 4u) return;
+#endif
 
   /* USER CODE END SPI1_Init 0 */
 
@@ -357,7 +377,11 @@ static void MX_SPI3_Init(void)
 {
 
   /* USER CODE BEGIN SPI3_Init 0 */
+#if defined(PERIODIC_FDCAN) && PERIODIC_FDCAN
+  return;
+#else
   if (bench_board_config.route != 3u) return;
+#endif
 
   /* USER CODE END SPI3_Init 0 */
 
