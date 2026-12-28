@@ -4,7 +4,7 @@ STM32H753VIT6 kartları için Türkçe test paneli, ağ geçidi ve düğüm yaz�
 
 **Donanım uyarısı**  PC11 hem UART4 RX hem de SPI3 MISO işlevi için kullanılıyor. N01’e adaptör bağlamadan önce MCP2518FD’nin bu hattı sürmesini önle. [Bağlantı tablosunu](docs/board.md) kontrol et. Gerçek kart ve fiziksel hat sınaması yapılmadı.
 
-Panel olmadan iki kart arasında sabit aralıklarla veri göndermek için [periyodik TX ve RX sürümünü](periodic/README.md) kullan. Ayrı IAR projesi ve hazır HEX dosyaları `periodic/` klasöründe.
+Panel olmadan iki kart arasında sabit aralıklarla veri göndermek için [periyodik TX ve RX sürümünü](periodic/README.md) kullan. Gönderici ve alıcı kodları, IAR çalışma alanları ve hazır HEX dosyaları [2 Mbit/s](periodic/2Mbps), [5 Mbit/s](periodic/5Mbps) ve [8 Mbit/s](periodic/8Mbps) klasörlerinde.
 
 ## Simülasyonda ilk deneme
 

@@ -15,3 +15,5 @@ node tests/test_sim.js
 node tests/test_coordinator.js
 node tests/test_uart_network.js
 python3 tests/test_inventory.py
+python3 tools/export_periodic.py
+python3 tests/test_periodic_folders.py

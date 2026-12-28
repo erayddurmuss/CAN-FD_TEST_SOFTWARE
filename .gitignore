@@ -2,3 +2,8 @@
 /inventory.csv
 /dist/
 __pycache__/
+/periodic/*Mbps/EWARM/TX/
+/periodic/*Mbps/EWARM/RX/
+/periodic/EWARM/Periodic_H753/
+/periodic/**/EWARM/settings/
+/periodic/**/EWARM/*.dep

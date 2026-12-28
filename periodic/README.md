@@ -2,6 +2,18 @@
 
 İki kartta aynı kanal ve hız klasörünü kullan. **RX** gelen çerçeveleri denetler. **TX** çalışmaya başladıktan bir periyot sonra ilk çerçeveyi gönderir ve güç verildiği sürece teste devam eder. Arayüz, adres atama, UART ve PC komutu gerekmez. SPI1, SPI3 ve MCP2518FD kullanılmaz.
 
+## Hıza göre kaynak kodları
+
+| Veri hızı | Gönderici | Alıcı | IAR çalışma alanı | Kanal |
+| --- | --- | --- | --- | --- |
+| [2 Mbit/s](2Mbps) | [tx_node](2Mbps/tx_node) | [rx_node](2Mbps/rx_node) | [Project.eww](2Mbps/EWARM/Project.eww) | FDCAN1, FDCAN2 |
+| [5 Mbit/s](5Mbps) | [tx_node](5Mbps/tx_node) | [rx_node](5Mbps/rx_node) | [Project.eww](5Mbps/EWARM/Project.eww) | FDCAN1, FDCAN2 |
+| [8 Mbit/s](8Mbps) | [tx_node](8Mbps/tx_node) | [rx_node](8Mbps/rx_node) | [Project.eww](8Mbps/EWARM/Project.eww) | FDCAN1 |
+
+**Hız klasörleri** içindeki `tx_node` ve `rx_node` kendi `main.c`, `main.h`, `periodic.c` ve `periodic_config.h` dosyalarını kullanır. Hız ve rol hazır ayarlıdır. İlgili hızın `EWARM/Project.eww` dosyasını açıp TX veya RX projesini seç. Varsayılan kanal FDCAN1. FDCAN2 için 2 veya 5 Mbit/s altında iki tarafın da `PERIODIC_CHANNEL` ayarını 2 yap. Her hızın klasöründe doğrudan yüklenebilen HEX dosyaları da var.
+
+**Projeyi derlemek için** deponun tamamını indir. ST sürücüleri, açılış kodu, kesme işleyicileri ve bağlayıcı dosyaları ortak. `main.c` ve `main.h` ilk CubeMX üretiminde zaten oluştu. Ana dizindeki `.ioc` IAR EWARM V8.50 hedeflidir. Bu sürüm için yeniden kod üretme.
+
 ## İlk deneme · 100 Hz, 8 Mbit/s, 64 bayt
 
 1. İki kartta da fiziksel yönlendirmeyi **FDCAN1 → TCAN1472** konumuna getir. İlgili D-Sub konnektörlerinde CAN_H, CAN_L ve ortak referans bağlantılarını kontrol et. İlk denemeyi kısa kabloda yap. Yalnızca hattın iki ucunda 120 Ω sonlandırma kullan.
@@ -20,9 +32,9 @@ Her iki kartta da aynı nominal hızı ve veri hızını kullan. Hattaki diğer 
 
 Beş klasörün her birinde bir TX ve bir RX bulunur. Tüm hazır sürümler 100 Hz ve 64 bayttır. [manifest.csv](hex/manifest.csv) her dosyanın parametrelerini ve SHA-256 özetini içerir. STB yüksek seviyede bekleme kabul edilir. Yazılım yalnızca seçilen alıcı-vericiyi açar. TCAN3413 için 8 Mbit/s seçeneği kapalıdır.
 
-## Frekansı ve bayt sayısını değiştirme
+## Ortak IAR projesinde frekansı ve bayt sayısını değiştirme
 
-IAR Embedded Workbench for Arm ile **[periodic/EWARM/Project.eww](EWARM/Project.eww)** dosyasını aç. [periodic_config.h](periodic_config.h) içindeki aşağıdaki değerleri düzenle. CubeMX'te değişiklik ve yeniden kod üretimi gerekmez.
+Tüm hızları aynı kaynak üzerinden yönetmek istersen IAR Embedded Workbench for Arm ile **[periodic/EWARM/Project.eww](EWARM/Project.eww)** dosyasını aç. [periodic_config.h](periodic_config.h) içindeki aşağıdaki değerleri düzenle. CubeMX'te değişiklik ve yeniden kod üretimi gerekmez.
 
 | Ayar | Varsayılan | İşlev |
 | --- | --- | --- |
@@ -62,6 +74,8 @@ IAR ile derlenen projeyi C-SPY'da çalıştırıp **Live Watch** penceresinde `p
 
 ## Komut satırından derleme ve doğrulama
 
+Aşağıdaki komutlar ortak projeyi derler. Hıza özel klasörlerdeki yerel düzenlemeleri derlemek için ilgili IAR çalışma alanını kullan.
+
 Projenin kökünde Python 3 ve Arm GNU Toolchain 14.2 ile çalıştır. `arm-none-eabi-gcc` PATH'te olmalı veya `--cc` ile yolu verilmeli. Her derleme için yeni veya boş bir çıktı klasörü kullan. Python betiği başlıktaki varsayılanların üzerine komut satırı ayarlarını yazar. Parametresiz derleme 10 standart HEX üretir. Aşağıdaki ikinci komut 250 Hz ve 32 baytlık özel bir TX/RX çifti üretir.
 
 ```sh
@@ -79,3 +93,7 @@ cc -std=c11 -O2 -Iperiodic tests/test_periodic_schedule.c -o dist/test_schedule
 ```
 
 Emülasyon açılışı, kayıtları, TX/RX mesaj RAM'ini, zamanlayıcı taşmasını, veri bozulmasını ve hata yollarını kontrol eder. Donanımın saat kararlılığını, fiziksel ACK'yi, kabloyu ve sinyal bütünlüğünü ölçmez. IAR derlemesi ve kart üzerinde doğrulama yapılmadı. 80 metrelik 40 kartlı ağda özellikle 5 ve 8 Mbit/s için başarı garantisi yoktur.
+
+## Örnek klasörlerin tutarlılığı
+
+`python3 tools/export_periodic.py` ortak kaynaklarla hız klasörlerinin eşleştiğini kontrol eder. `python3 tests/test_periodic_folders.py` çalışma alanlarını, TX/RX kaynak yollarını, hazır ayarları ve HEX özetlerini doğrular. Ortak kod güncellenirse önce `periodic/hex` altındaki yayın dosyalarını yeniden derleyip doğrula. `python3 tools/export_periodic.py --write` altı projenin örnek dosyalarını yeniler ve bu klasörlerdeki yerel kod düzenlemelerinin üzerine yazar.
