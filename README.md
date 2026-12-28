@@ -1,5 +1,7 @@
 # CAN FD Lab 3.0
 
+**İki konnektörü tekrar programlamadan denemek için [çift kanallı TX ve RX sürümünü](periodic/dual) kullan.** 2 ve 5 Mbit/s seçeneklerinde FDCAN1 ve FDCAN2 aynı anda çalışır.
+
 STM32H753VIT6 kartları için Türkçe test paneli, ağ geçidi ve düğüm yazılımı. Simülasyon çevrimdışı çalışır. N01 üzerinde UART4, N02–N40 üzerinde FDCAN komut alıcısı çalışır. Tüm kartlar test kaynağı veya hedefi olabilir. Hazır sürüm [adres planına](docs/adresler.csv) göre iki ayrı klasörde 40’ar adet Intel HEX içerir. [Kartlara yükleme ve bağlantı](docs/ilk-kurulum.md) ile [yazılım doğrulama raporu](docs/dogrulama.md) ilk başvuru belgeleridir.
 
 **Donanım uyarısı**  PC11 hem UART4 RX hem de SPI3 MISO işlevi için kullanılıyor. N01’e adaptör bağlamadan önce MCP2518FD’nin bu hattı sürmesini önle. [Bağlantı tablosunu](docs/board.md) kontrol et. Gerçek kart ve fiziksel hat sınaması yapılmadı.

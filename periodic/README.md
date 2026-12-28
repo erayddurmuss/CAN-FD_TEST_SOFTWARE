@@ -1,5 +1,7 @@
 # STM32H753VIT6 ile periyodik CAN FD testi
 
+**İki konnektörü tekrar programlamadan denemek için [çift kanallı TX ve RX sürümünü](dual) kullan.** 2 ve 5 Mbit/s seçeneklerinde FDCAN1 ve FDCAN2 aynı anda çalışır.
+
 İki kartta aynı kanal ve hız klasörünü kullan. **RX** gelen çerçeveleri denetler. **TX** çalışmaya başladıktan bir periyot sonra ilk çerçeveyi gönderir ve güç verildiği sürece teste devam eder. Arayüz, adres atama, UART ve PC komutu gerekmez. SPI1, SPI3 ve MCP2518FD kullanılmaz.
 
 ## Hıza göre kaynak kodları

@@ -47,8 +47,11 @@ def build(args, work):
         raise FileNotFoundError(f'{args.cc} missing. Specify --cc /path/to/arm-none-eabi-gcc')
     prefix = str(Path(gcc).absolute().with_suffix('')).removesuffix('gcc')
     cc = [gcc, '-mcpu=cortex-m7', '-mthumb', '-mfpu=fpv5-d16', '-mfloat-abi=hard']
-    sources, flags = project(ROOT / 'periodic/EWARM/Periodic_H753.ewp',
-                             Path('periodic/periodic.c'), ['PERIODIC_FDCAN=1'])
+    folder = Path('periodic/dual' if args.dual else 'periodic')
+    ewp = 'Dual_H753.ewp' if args.dual else 'Periodic_H753.ewp'
+    board = folder / 'periodic.c'
+    sources, flags = project(ROOT / folder / 'EWARM' / ewp, board, ['PERIODIC_FDCAN=1'])
+    profiles = {3: (2, 5)} if args.dual else CHANNELS
     if any(s.name.startswith('bench') for s in sources):
         raise ValueError('Periodic target must not include gateway sources')
     flags += ['-DHSE_VALUE=20000000UL',
@@ -64,7 +67,7 @@ def build(args, work):
         return check_output(cc + ['-print-file-name=' + name], text=True).strip()
 
     variants = [(channel, mbps, role)
-                for channel, rates in CHANNELS.items() if args.channel in (None, channel)
+                for channel, rates in profiles.items() if args.channel in (None, channel)
                 for mbps in rates if args.mbps in (None, mbps)
                 for role in ROLES if args.role in (None, role)]
     with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
@@ -76,14 +79,15 @@ def build(args, work):
         def image(variant):
             channel, mbps, role = variant
             settings = (channel, mbps, ROLES[role], args.hz, args.bytes, args.id, args.pattern)
-            defines = [f'-DPERIODIC_{k.upper()}={v}U' for k, v in zip(FIELDS, settings)]
-            staging = work / f'FDCAN{channel}' / f'{mbps}Mbps'
+            defines = [f'-DPERIODIC_{k.upper()}={v}U' for k, v in zip(FIELDS, settings)
+                       if not (args.dual and k == 'channel')]
+            staging = work / ('dual' if args.dual else f'FDCAN{channel}') / f'{mbps}Mbps'
             staging.mkdir(parents=True, exist_ok=True)
             path = staging / f'{role}.hex'
             obj = staging / f'{role}.o'
             elf = staging / f'{role}.elf'
             run([*cc, *flags, *defines, '-Wall', '-Wextra', '-Werror', '-std=c11',
-                 '-c', 'periodic/periodic.c', '-o', obj], cwd=ROOT, check=True)
+                 '-c', board, '-o', obj], cwd=ROOT, check=True)
             run([*link, obj, *end, '-o', elf], cwd=ROOT, check=True)
             run([prefix + 'objcopy', '--gap-fill', '0xff', '-O', 'ihex', elf, path], check=True)
             nm = check_output([prefix + 'nm', '--defined-only', elf], text=True)
@@ -117,6 +121,7 @@ def main():
     parser.add_argument('--cc', default='arm-none-eabi-gcc')
     parser.add_argument('--output', type=Path, default=ROOT / 'dist' / 'periodic')
     parser.add_argument('--elf', action='store_true', help='retain ELF files for emulation')
+    parser.add_argument('--dual', action='store_true', help='use both independent ports at 2 or 5 Mbps')
     parser.add_argument('--channel', type=int, choices=CHANNELS)
     parser.add_argument('--mbps', type=int, choices=(2, 5, 8))
     parser.add_argument('--role', type=str.upper, choices=ROLES)
@@ -125,6 +130,8 @@ def main():
     parser.add_argument('--id', type=number, default=0x101, help='11-bit CAN identifier (default 0x101)')
     parser.add_argument('--pattern', type=number, default=0x55, help='repeated byte (default 0x55)')
     args = parser.parse_args()
+    if args.dual and (args.channel or args.mbps == 8):
+        parser.error('Dual mode uses both channels at 2 or 5 Mbps')
     if args.channel and args.mbps and args.mbps not in CHANNELS[args.channel]:
         parser.error('8 Mbit/s is disabled on FDCAN2 (TCAN3413)')
     if not 1 <= args.hz <= 1000:
