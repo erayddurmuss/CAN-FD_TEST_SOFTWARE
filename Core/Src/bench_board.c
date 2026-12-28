@@ -3,6 +3,7 @@
 #include "bench_board.h"
 #include "bench_config.h"
 #include "bench_bridge.h"
+#include "bench_swd.h"
 #include "main.h"
 
 extern FDCAN_HandleTypeDef hfdcan1, hfdcan2;
@@ -243,6 +244,7 @@ static int fd_send(void *ctx, const BenchFrame *frame)
             }
         }
     }
+    bench_swd_trace(frame, true, TIM2->CNT);
     return 1;
 }
 
@@ -257,6 +259,7 @@ static int fd_receive(void *ctx, BenchFrame *frame)
     frame->id = rx.Identifier;
     frame->len = length_by_dlc[rx.DataLength];
     frame->brs = rx.BitRateSwitch == FDCAN_BRS_ON;
+    bench_swd_trace(frame, false, TIM2->CNT);
     return 1;
 }
 
@@ -319,6 +322,7 @@ void bench_board_init(void)
 {
     standby();
     bench_board_state = BOARD_UNASSIGNED;
+    bench_swd_init();
 #if BENCH_USE_INVENTORY
     const uint32_t w0 = HAL_GetUIDw0(), w1 = HAL_GetUIDw1(), w2 = HAL_GetUIDw2();
     for (unsigned i = 0; i < sizeof inventory / sizeof inventory[0]; ++i) {
@@ -384,6 +388,12 @@ void bench_board_poll(void)
     if (bench_board_state == BOARD_UNASSIGNED && bench_board_config.address) {
         commission();
     }
+    /* Also runs after a fault, so that the panel can read the reason. */
+    if (bench_swd_service(gateway)) {
+        const char end = '\n';
+        bench_uart_close();
+        bench_board_feed(&end, 1); /* Drop a partial UART line. */
+    }
     if (bench_board_state != BOARD_ACTIVE) return;
 
     uint8_t tec, rec;
@@ -416,7 +426,7 @@ void bench_board_poll(void)
         else bench_receive(&bridge.node, &frame, TIM2->CNT);
     }
 
-    if (gateway && bench_uart_error) {
+    if (gateway && bench_uart_failed()) {
         fault(false);
         return;
     }

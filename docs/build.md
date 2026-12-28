@@ -36,6 +36,7 @@ Tüm dosyaları `--elf` ile üret. İki test için `unicorn==2.1.4` ve `pyelftoo
 python3 tests/test_firmware_boot.py dist/firmware
 python3 tests/test_firmware_link.py dist/firmware
 python3 tests/test_firmware_link.py dist/firmware --full
+python3 tests/test_stlink.py dist/firmware
 ```
 
 İlk denetim 80 HEX dosyasının her birini emülatörde sıfırlama vektöründen ilk ağ döngüsüne kadar çalıştırır. Programı HEX dosyasından yükler. ELF yalnızca simge adreslerini sağlar. FPU, vektör tablosu, RAM başlangıcı, saat kaydı, adres, FDCAN profili ve UART4 seçimi kontrol edilir. Her kartta adres, profil ve ağ geçidi bayrakları dışındaki Flash içeriğinin aynı olduğu doğrulanır.

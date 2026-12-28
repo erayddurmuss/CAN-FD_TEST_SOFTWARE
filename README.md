@@ -1,8 +1,10 @@
-# CAN FD Lab 3.0
+# CAN FD Lab 3.1
 
 STM32H753VIT6 kartları için Türkçe test paneli, ağ geçidi ve düğüm yazılımı. Simülasyon çevrimdışı çalışır. N01 üzerinde UART4, N02–N40 üzerinde FDCAN komut alıcısı çalışır. Tüm kartlar test kaynağı veya hedefi olabilir. Hazır sürüm [adres planına](docs/adresler.csv) göre iki ayrı klasörde 40’ar adet Intel HEX içerir. [Kartlara yükleme ve bağlantı](docs/ilk-kurulum.md) ile [yazılım doğrulama raporu](docs/dogrulama.md) ilk başvuru belgeleridir.
 
-**Donanım uyarısı**  PC11 hem UART4 RX hem de SPI3 MISO işlevi için kullanılıyor. N01’e adaptör bağlamadan önce MCP2518FD’nin bu hattı sürmesini önle. [Bağlantı tablosunu](docs/board.md) kontrol et. Gerçek kart ve fiziksel hat sınaması yapılmadı.
+**ST-LINK bağlantısı**  Panel, N01’e programlama konnektöründeki ST-LINK/V2 üzerinden bağlanabilir ve gerçek CAN çerçevelerini gösterir. [Bağlantı adımları](docs/board.md#n01-geçidinin-st-link-bağlantısı).
+
+**Donanım uyarısı (yalnızca UART4)**  PC11 hem UART4 RX hem de SPI3 MISO işlevi için kullanılıyor. N01’e adaptör bağlamadan önce MCP2518FD’nin bu hattı sürmesini önle. [Bağlantı tablosunu](docs/board.md) kontrol et. Gerçek kart ve fiziksel hat sınaması yapılmadı.
 
 Panel olmadan iki kart arasında sabit aralıklarla veri göndermek için [periyodik TX ve RX sürümünü](periodic/README.md) kullan. Gönderici ve alıcı kodları, IAR çalışma alanları ve hazır HEX dosyaları [2 Mbit/s](periodic/2Mbps), [5 Mbit/s](periodic/5Mbps) ve [8 Mbit/s](periodic/8Mbps) klasörlerinde.
 
@@ -22,7 +24,7 @@ Hata senaryosu için **Simülasyon** menüsünde her 10 paketten birini düşür
 - **Bit önizleme** ilk paketin veri alanını sekizer bayt gösterir. Zaman ekseni seçili veri hızından hesaplanır. Bit doldurma, başlık, CRC ve fiziksel gerilimler bu önizlemede yer almaz. **Paket akışı** kaynak ve hedefin durum raporlarından ayrı ayrı hesaplanır. Test sürerken son raporların zamanları farklı olabildiği için TX ile RX arasında geçici fark olabilir.
 - **Mesaj izleme** simülasyonda sanal CAN çerçevelerini gösterir. Satırı açarak tüm veriyi incele. CAN ID veya `N05` gibi düğüm adıyla ara. **Test verisi** ve **Kayıplar** filtreleri son testi kapsar. **Tüm mesajlar** önceki oturumları da içerebilir. Kaydırma veya duraklatma düğmesi görünümü dondurur. Test tamamlandığında ekran son kayıtları tutar. Oynat simgesi canlı takibe döner.
 - Mesaj tablosu en yeni 5.000 çerçeveyi saklar. İzleme CSV’si filtreye uyan tampon içeriğini eskiden yeniye verir. Uzun testlerde bütün paketleri kapsamayabilir. **Sonucu indir** tüm testin son sayaçlarını verir. **Olay günlüğü** komut akışını ve uyarıları gösterir.
-- Seri portta panel yalnızca geçit protokolünün komut ve durum mesajlarını görür. Zaman damgaları PC tarafındadır. Ham CAN trafiği kaydı için ayrı bir dinleme arayüzü gerekir. Panel anahtarı veya fiziksel bağlantıyı değiştiremez.
+- ST-LINK bağlantısında tablo, N01’in hatta gördüğü gerçek CAN çerçevelerini N01’in zaman damgasıyla gösterir. UART4 bağlantısında panel yalnızca geçit protokolünün komut ve durum mesajlarını görür. Zaman damgaları PC tarafındadır. Ham CAN trafiği kaydı için ayrı bir dinleme arayüzü gerekir. Panel anahtarı veya fiziksel bağlantıyı değiştiremez.
 
 ## Komut akışı
 
@@ -93,6 +95,8 @@ TCAN3413 yolu için 8 Mbit/s seçeneği parça ve hat doğrulamasına kadar kapa
 | `Core/Src/bench_bridge.c` | Seri çerçeveleme, CRC, geçit ve yerel düğüm |
 | `Core/Src/bench_board.c` | TIM2, FDCAN, saatler, STB ve kart sürücü bağlantıları |
 | `Core/Src/bench_uart.c` | N01 için kesmeli UART4, tamponlar ve hata yönetimi |
+| `Core/Src/bench_swd.c` | N01 için ST-LINK üzerinden okunan bellek kutusu ve CAN izleme |
+| `panel/stlink.js` | WebUSB ile ST-LINK/V2 sürücüsü |
 | `panel/controller.js` | Hazırlık ve duruş onayları, zaman aşımı, sonuç toplama |
 | `panel/app.js` | Türkçe panel, Web Serial bağlantısı ve CSV |
 | `panel/instrument.js` | HEX, bit grafiği, mesaj tamponu, filtreler ve çerçeve ayrıntıları |

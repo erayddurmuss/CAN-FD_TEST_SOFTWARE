@@ -209,12 +209,14 @@ header button:hover:not(:disabled) {
   gap: 14px;
 }
 #port,
+#swd,
 #lab {
   height: 31px;
   font-size: 12px;
   padding: 0 10px;
 }
-#port {
+#port,
+#swd {
   border: 1px solid #57708b;
   color: white;
 }
@@ -1362,6 +1364,12 @@ dialog::backdrop {
     gap: 6px;
   }
 }
+@media (max-width: 1190px) {
+  #swd span,
+  #port span {
+    display: none;
+  }
+}
 @media (max-width: 880px) {
   header {
     gap: 12px;
@@ -1421,6 +1429,7 @@ dialog::backdrop {
     padding: 0 18px;
   }
   #lab,
+  #swd,
   #port {
     padding: 0 7px;
   }
@@ -1737,6 +1746,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <button id="lab" title="Çalışma modu ve ağ ayarları">
           <i data-icon="flask"></i><span>Simülasyon</span><i data-icon="down"></i>
         </button>
+        <button id="swd" title="ST-LINK ile bağlan" aria-label="ST-LINK ile bağlan"><i data-icon="plug"></i>ST-LINK<span>ile bağlan</span></button>
         <button id="port"><i data-icon="plug"></i><span>Seri porta bağlan</span></button>
         <button id="help" title="Kullanım kılavuzu" aria-label="Kullanım kılavuzu">
           <i data-icon="help"></i>
@@ -2071,7 +2081,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     </main>
     <footer>
       <span id="footerMode">Sanal ağ · Fiziksel ölçüm yapılmıyor</span><span id="channel"></span
-      ><span class="right">CAN FD · 29 bit</span><span>Nominal 500 kbit/s</span><span>v3.0</span>
+      ><span class="right">CAN FD · 29 bit</span><span>Nominal 500 kbit/s</span><span>v3.1</span>
     </footer>
     <dialog id="dialog">
       <div class="pane-title">
@@ -2620,6 +2630,355 @@ class Coordinator {
 
 </script>
     <script>
+// ST-LINK/V2 over WebUSB, presented as a byte stream like a serial port.
+// Commands follow OpenOCD's stlink_usb.c and pystlink. The CPU is never halted
+// or reset, and flash is never written. Memory layout: Core/Inc/bench_swd.h.
+'use strict';
+const STLINK_USB = [0x3748, 0x374b, 0x3752].map((productId) => ({ vendorId: 0x0483, productId }));
+const SWD = {
+  base: 0x38000000,
+  magic: 0x4c444643,
+  version: 1,
+  host: 0x40,
+  down: 0x80,
+  downCap: 1024,
+  up: 0x480,
+  upCap: 16384,
+  trace: 0x4480,
+  traceCap: 512,
+  traceSize: 76,
+};
+const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+function limit(promise, ms, text) {
+  let timer;
+  const late = new Promise((_, fail) => {
+    timer = setTimeout(() => fail(new Error(text)), ms);
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+const words = (...values) => new Uint8Array(new Uint32Array(values).buffer);
+
+class StlinkProbe {
+  constructor(device) {
+    this.device = device;
+  }
+  async open() {
+    const d = this.device;
+    await d.open();
+    if (!d.configuration) await d.selectConfiguration(1);
+    // The V2-1 also has storage and COM interfaces. Pick the vendor one.
+    for (const i of d.configuration.interfaces) {
+      const alt = i.alternates[0];
+      const bulk = (dir) => alt.endpoints.find((e) => e.type === 'bulk' && e.direction === dir);
+      if (alt.interfaceClass === 0xff && bulk('in') && bulk('out')) {
+        await d.claimInterface(i.interfaceNumber);
+        this.in = bulk('in').endpointNumber;
+        this.out = bulk('out').endpointNumber;
+        break;
+      }
+    }
+    if (!this.out) throw new Error('ST-LINK USB arayüzü bulunamadı.');
+    const v = (await this.command([0xf1, 0x80], 6)).getUint16(0);
+    this.jtag = (v >> 6) & 63;
+    this.name = 'V' + (v >> 12) + 'J' + this.jtag;
+    if (this.jtag < 15)
+      throw new Error('ST-LINK yazılımı çok eski (' + this.name + '). STM32CubeProgrammer ile güncelleyin.');
+  }
+  async write(bytes) {
+    const r = await limit(this.device.transferOut(this.out, bytes), 1000, 'ST-LINK yanıt vermiyor.');
+    if (r.status !== 'ok') throw new Error('ST-LINK USB hatası.');
+  }
+  async command(head, replyLength = 0, body) {
+    const packet = new Uint8Array(16);
+    packet.set(head);
+    await this.write(packet);
+    if (body) await this.write(body);
+    if (!replyLength) return null;
+    const r = await limit(
+      this.device.transferIn(this.in, Math.max(64, replyLength)),
+      1000,
+      'ST-LINK yanıt vermiyor.',
+    );
+    if (r.status !== 'ok' || r.data.byteLength < replyLength) throw new Error('ST-LINK USB hatası.');
+    return r.data;
+  }
+  async voltage() {
+    const r = await this.command([0xf7], 8);
+    const ref = r.getUint32(0, true);
+    return ref ? (2.4 * r.getUint32(4, true)) / ref : 0;
+  }
+  async leave() {
+    const mode = (await this.command([0xf5], 2)).getUint8(0);
+    if (mode === 0) await this.command([0xf3, 0x07]);
+    else if (mode === 2) await this.command([0xf2, 0x21]);
+    else if (mode === 3) await this.command([0xf4, 0x01]);
+  }
+  // Returns false if the target does not answer at this clock.
+  async attach(divisor) {
+    await this.leave();
+    if (this.jtag >= 22) await this.command([0xf2, 0x43, divisor & 255, divisor >> 8], 2);
+    return (await this.command([0xf2, 0x30, 0xa3], 2)).getUint8(0) === 0x80;
+  }
+  async status() {
+    return (await this.command([0xf2, 0x3e], 12)).getUint8(0);
+  }
+  memoryCommand(op, address, length) {
+    return [0xf2, op, ...words(address), length & 255, length >> 8];
+  }
+  async retry(action) {
+    // Positions are absolute, so repeating a transfer is harmless.
+    for (let i = 0; ; ++i) {
+      const value = await action();
+      const status = await this.status();
+      if (status === 0x80) return value;
+      if (i === 4) throw new Error('SWD bağlantısı koptu (0x' + hex(status) + '). Kablo ve GND’yi kontrol edin.');
+      await pause(i);
+    }
+  }
+  // At most 1 KiB per call without crossing a 1 KiB address boundary.
+  async read(address, length) {
+    const parts = new Uint8Array(length);
+    for (let at = 0; at < length; ) {
+      const n = Math.min(length - at, 1024 - ((address + at) & 1023));
+      const data = await this.retry(() => this.command(this.memoryCommand(0x07, address + at, n), n));
+      parts.set(new Uint8Array(data.buffer, data.byteOffset, n), at);
+      at += n;
+    }
+    return parts;
+  }
+  async store(address, bytes) {
+    for (let at = 0; at < bytes.length; ) {
+      const n = Math.min(bytes.length - at, 1024 - ((address + at) & 1023));
+      const part = bytes.slice(at, at + n);
+      await this.retry(() => this.command(this.memoryCommand(0x08, address + at, n), 0, part));
+      at += n;
+    }
+  }
+  async release() {
+    try {
+      await this.leave();
+    } catch {}
+    try {
+      await this.device.close();
+    } catch {}
+  }
+}
+
+class StlinkPort {
+  constructor(device) {
+    this.probe = new StlinkProbe(device);
+    this.pending = [];
+    this.lost = 0;
+    this.onFrame = null;
+  }
+  async header() {
+    const h = await this.probe.read(SWD.base, 36);
+    const u = new DataView(h.buffer);
+    const at = (i) => u.getUint32(4 * i, true);
+    return {
+      magic: at(0),
+      version: at(1),
+      address: at(2) & 255,
+      route: (at(2) >> 8) & 255,
+      gateway: (at(2) >> 16) & 255,
+      state: at(3) & 255,
+      ack: at(4),
+      upPut: at(5),
+      downTake: at(6),
+      tracePut: at(7),
+      polls: at(8),
+    };
+  }
+  static fault(state) {
+    return (
+      {
+        2: 'N01 adres veya profil ayarı geçersiz.',
+        3: 'N01 saat hatası. 20 MHz kristali ve beslemeyi kontrol edin.',
+        4: 'N01 donanım hatası verdi. CAN hattını kontrol edip kartı yeniden başlatın.',
+        5: 'N01 Bus-Off durumunda. CAN hattını ve sonlandırmayı kontrol edip kartı yeniden başlatın.',
+      }[state] || ''
+    );
+  }
+  async open() {
+    try {
+      await this.attach();
+    } catch (e) {
+      await this.probe.release();
+      throw e;
+    }
+    this.readable = new ReadableStream({
+      start: (c) => {
+        this.stream = c;
+      },
+      cancel: () => {
+        this.closing = true;
+      },
+    });
+    this.writable = new WritableStream({
+      write: (bytes) => new Promise((done, fail) => this.pending.push({ bytes, done, fail })),
+    });
+    this.loop = this.run();
+  }
+  async attach() {
+    const probe = this.probe;
+    await probe.open();
+    let found = false,
+      h;
+    // 1.8 MHz, then slower for long or loose programming cables.
+    for (const divisor of [1, 3, 7]) {
+      if (!(await probe.attach(divisor))) continue;
+      found = true;
+      try {
+        h = await this.header();
+        if (h.magic === SWD.magic) break;
+      } catch {
+        h = null;
+      }
+    }
+    if (!found) {
+      const v = await probe.voltage().catch(() => 0);
+      throw new Error(
+        'Karta SWD ile ulaşılamadı. Kart beslemesini, SWCLK, SWDIO ve GND bağlantılarını kontrol edin.' +
+          (v ? ' Ölçülen hedef gerilimi ' + v.toFixed(1) + ' V.' : ''),
+      );
+    }
+    if (!h) throw new Error('Kart belleği okunamadı. SWD kablosunu ve beslemeyi kontrol edin.');
+    if (h.magic !== SWD.magic || h.version !== SWD.version)
+      throw new Error('Kartta ST-LINK destekli yazılım yok. Güncel N01.hex dosyasını yükleyin.');
+    if (!h.gateway) throw new Error('ST-LINK ' + addr(h.address) + ' kartına bağlı. N01 kartına bağlayın.');
+    const trouble = StlinkPort.fault(h.state);
+    if (trouble) throw new Error(trouble);
+    await pause(20);
+    if ((await this.header()).polls === h.polls)
+      throw new Error('N01 işlemcisi çalışmıyor. Kartı yeniden başlatın ve diğer hata ayıklayıcıları kapatın.');
+    this.session = (crypto.getRandomValues(new Uint32Array(1))[0] | 1) >>> 0;
+    this.upTake = this.downPut = this.traceTake = 0;
+    await probe.store(SWD.base + SWD.host, words(0, 0, 0));
+    await pause(5);
+    await probe.store(SWD.base + SWD.host, words(this.session));
+    for (let i = 0; i < 50; ++i) {
+      if ((await this.header()).ack === this.session) return;
+      await pause(10);
+    }
+    throw new Error('N01 bağlantı isteğini kabul etmedi. Kartı yeniden başlatın.');
+  }
+  async ring(base, capacity, from, length) {
+    const at = from % capacity,
+      first = Math.min(length, capacity - at);
+    const head = await this.probe.read(base + at, first);
+    if (first === length) return head;
+    const all = new Uint8Array(length);
+    all.set(head);
+    all.set(await this.probe.read(base, length - first), first);
+    return all;
+  }
+  // Status first, commands second, then as much bus traffic as time allows.
+  async step() {
+    const h = await this.header();
+    // A stopped session can still hold the final fault report.
+    const alive = h.ack === this.session;
+    if (!alive)
+      throw new Error(
+        h.magic === SWD.magic && h.ack === 0 && h.upPut
+          ? 'Panel verileri zamanında okuyamadı. Sekmeyi ön planda tutup yeniden bağlanın.'
+          : 'N01 yeniden başladı veya beslemesi kesildi.',
+      );
+    let busy = false;
+    const ready = (h.upPut - this.upTake) >>> 0;
+    if (ready > SWD.upCap) throw new Error('N01 ile bağlantı verisi bozuldu.');
+    if (ready) {
+      // Whole words only on the wire. The extra bytes are ignored.
+      const skip = this.upTake & 3,
+        size = Math.min((ready + skip + 3) & ~3, 4096);
+      const usable = Math.min(ready, size - skip);
+      const data = await this.ring(SWD.base + SWD.up, SWD.upCap, (this.upTake - skip) >>> 0, size);
+      this.upTake = (this.upTake + usable) >>> 0;
+      await this.probe.store(SWD.base + SWD.host + 4, words(this.upTake));
+      this.stream.enqueue(data.slice(skip, skip + usable));
+      busy = true;
+    }
+    const job = this.pending[0];
+    if (job) {
+      const padded = new Uint8Array((job.bytes.length + 3) & ~3);
+      padded.set(job.bytes);
+      if (SWD.downCap - ((this.downPut - h.downTake) >>> 0) >= padded.length) {
+        const at = this.downPut % SWD.downCap,
+          first = Math.min(padded.length, SWD.downCap - at);
+        await this.probe.store(SWD.base + SWD.down + at, padded.slice(0, first));
+        if (first < padded.length) await this.probe.store(SWD.base + SWD.down, padded.slice(first));
+        this.downPut = (this.downPut + padded.length) >>> 0;
+        await this.probe.store(SWD.base + SWD.host + 8, words(this.downPut));
+        this.pending.shift();
+        job.done();
+      }
+      busy = true;
+    }
+    busy = (await this.frames(h.tracePut)) || busy;
+    const trouble = StlinkPort.fault(h.state);
+    if (trouble && !ready) throw new Error(trouble);
+    return busy;
+  }
+  async frames(put) {
+    const drop = (n) => {
+      this.lost += n;
+      this.traceTake = (this.traceTake + n) >>> 0;
+    };
+    let waiting = (put - this.traceTake) >>> 0;
+    if (!waiting) return false;
+    // Leave a margin, since the board keeps writing during the transfer.
+    if (waiting > SWD.traceCap - 64) {
+      drop(waiting - (SWD.traceCap - 128));
+      waiting = SWD.traceCap - 128;
+    }
+    const first = this.traceTake % SWD.traceCap;
+    const count = Math.min(waiting, 40, SWD.traceCap - first);
+    const data = await this.probe.read(SWD.base + SWD.trace + first * SWD.traceSize, count * SWD.traceSize);
+    const now = (await this.header()).tracePut;
+    // Records overwritten during the read could mix two frames.
+    const stale = Math.min(count, Math.max(0, ((now - this.traceTake) >>> 0) - (SWD.traceCap - 1)));
+    const view = new DataView(data.buffer);
+    for (let i = stale; i < count; ++i) {
+      const at = i * SWD.traceSize,
+        info = view.getUint32(at + 8, true);
+      const us = view.getUint32(at, true);
+      this.us = this.us == null ? 0 : this.us + ((us - this.lastUS) >>> 0);
+      this.lastUS = us;
+      this.onFrame?.({
+        us: this.us,
+        id: view.getUint32(at + 4, true),
+        brs: !!(info & 256),
+        sent: !!(info & 512),
+        data: data.slice(at + 12, at + 12 + Math.min(64, info & 255)),
+      });
+    }
+    this.lost += stale;
+    this.traceTake = (this.traceTake + count) >>> 0;
+    return true;
+  }
+  async run() {
+    try {
+      while (!this.closing) if (!(await this.step())) await pause(4);
+    } catch (e) {
+      this.reason = this.reason || e.message;
+    }
+    for (const job of this.pending.splice(0)) job.fail(new Error('closed'));
+    try {
+      this.stream.close();
+    } catch {}
+  }
+  async close() {
+    this.closing = true;
+    if (!this.loop) return; // open() failed and has released the probe.
+    await this.loop;
+    try {
+      await this.probe.store(SWD.base + SWD.host, words(0));
+    } catch {}
+    await this.probe.release();
+  }
+}
+
+</script>
+    <script>
 'use strict';
 
 // Accept continuous hex strings or separated groups of complete bytes.
@@ -2772,7 +3131,9 @@ function inspectFrame(f) {
       '</pre><button id="copyFrame" class="btn">Veriyi kopyala</button><p>' +
       (f.host
         ? 'Geçit protokolü kaydı. Zaman damgası bilgisayara aittir.'
-        : 'Sanal hat kaydı. Gönderim kaydı tek başına teslim onayı sayılmaz.') +
+        : f.wire
+          ? 'N01 kartının gerçek CAN hattında gördüğü çerçeve. Hedefe ulaştığını Alınan RX sayacı doğrular.'
+          : 'Sanal hat kaydı. Gönderim kaydı tek başına teslim onayı sayılmaz.') +
       '</p>',
   );
   $('copyFrame').onclick = () => copyText(v[8]);
@@ -2791,10 +3152,12 @@ function drawMonitor(force = false) {
   monitor.dirty = false;
   const frozen = !!monitor.snapshot;
   const idColumn = $('traceScroll').querySelector('thead th:nth-child(2)');
-  const title = sim ? 'CAN ID [hex]' : 'Protokol ID';
+  const wire = wireTrace();
+  const title = sim || wire ? 'CAN ID [hex]' : 'Protokol ID';
   if (idColumn.textContent !== title) idColumn.textContent = title;
   for (const option of $('filter').options) {
-    if (['data', 'dropped'].includes(option.value)) option.disabled = !sim;
+    if (option.value === 'data') option.disabled = !sim && !wire;
+    if (option.value === 'dropped') option.disabled = !sim;
   }
   const list = monitor.filtered();
   monitor.page = Math.max(0, Math.min(monitor.page, Math.ceil(list.length / monitor.pageSize) - 1));
@@ -2814,7 +3177,14 @@ function drawMonitor(force = false) {
   set(
     'traceMode',
     (monitor.endSnapshot ? 'Test sonu' : frozen ? 'Donduruldu' : 'Canlı') +
-      (sim ? ' · Sanal hat' : serial ? ' · Geçit mesajları' : ' · Bağlantı yok'),
+      (sim
+        ? ' · Sanal hat'
+        : wire
+          ? ' · Gerçek CAN hattı' +
+            (serial.port.lost ? ' · ' + fmt(serial.port.lost) + ' kayıt gösterilemedi' : '')
+          : serial
+            ? ' · Geçit mesajları'
+            : ' · Bağlantı yok'),
   );
   set(
     'traceCount',
@@ -3045,6 +3415,7 @@ let results = [],
 let lastClock = performance.now(),
   lastPaint = 0,
   scanUntil = 0;
+let linkName = 'Seri port';
 let offline = new Set(),
   abortedLink = false;
 const phaseText = {
@@ -3076,8 +3447,8 @@ try {
 }
 function record(r) {
   // Keep the final frames for review even as idle heartbeats continue.
-  if (sim && !monitor.snapshot) monitor.freeze(true, true);
-  r.mode = sim ? 'Simülasyon' : 'Seri port';
+  if ((sim || wireTrace()) && !monitor.snapshot) monitor.freeze(true, true);
+  r.mode = sim ? 'Simülasyon' : linkName;
   r.lossEvery = sim ? dropEvery : 0;
   r.bad = bench.bad;
   results.unshift(r);
@@ -3453,10 +3824,31 @@ function setupSim() {
   changeSettings();
 }
 
+// Real CAN frames are available through the ST-LINK only.
+function wireTrace() {
+  return serial?.name === 'ST-LINK';
+}
+function wireFrame(link, f) {
+  if (serial !== link || !link.gateway) return;
+  const node = f.id > 0x100 && f.id <= 0x128 ? f.id - 0x100 : 0;
+  const c = bench.cfg;
+  // A test frame carries only a session tag. Its ends come from that session.
+  const known = f.brs && c && ((f.id >>> 20) & 255) === (c.run & 255);
+  monitor.add({
+    us: f.us,
+    id: f.id,
+    brs: f.brs,
+    data: f.data,
+    src: f.sent ? link.gateway.id : known ? c.src : node,
+    dst: known ? c.dst : 0,
+    wire: true,
+  });
+}
 // Serial framing never processes a fragment as a complete status.
 class SerialLink {
-  constructor(port) {
+  constructor(port, name = 'UART4') {
     this.port = port;
+    this.name = name;
     this.closed = false;
     this.writes = Promise.resolve();
   }
@@ -3483,7 +3875,10 @@ class SerialLink {
     }, 1000);
     this.timeout = setTimeout(() => {
       if (!this.gateway && !this.closed)
-        serialLost(this, 'Geçit yanıt vermedi. UART4 bağlantısını ve yazılım sürümünü kontrol edin.');
+        serialLost(
+          this,
+          'Geçit yanıt vermedi. ' + this.name + ' bağlantısını ve yazılım sürümünü kontrol edin.',
+        );
     }, 3000);
   }
   accept(line, manager) {
@@ -3499,13 +3894,13 @@ class SerialLink {
       manager.seen.set(gateway.uid, gateway.id);
       $('route').value = gateway.route;
       setScope(false);
-      log(addr(gateway.id) + ' geçidi doğrulandı · ' + ROUTES[gateway.route] + ' · UART4', 'ok');
+      log(addr(gateway.id) + ' geçidi doğrulandı · ' + ROUTES[gateway.route] + ' · ' + this.name, 'ok');
       scan();
       changeSettings();
       return;
     }
     if (line.startsWith('G') && gatewayResponse(line, this.nonce)) return;
-    monitor.serial(line, Math.floor((performance.now() - this.epoch) * 1000));
+    if (!wireTrace()) monitor.serial(line, Math.floor((performance.now() - this.epoch) * 1000));
     manager.ingest(line);
   }
   send(line) {
@@ -3518,7 +3913,7 @@ class SerialLink {
         const timer = setTimeout(() => serialLost(this), 1100);
         try {
           await this.writer.write(new TextEncoder().encode(line));
-          if (serial === this && line[0] === 'C')
+          if (serial === this && line[0] === 'C' && !wireTrace())
             monitor.serial(line, Math.floor((performance.now() - this.epoch) * 1000));
         } finally {
           clearTimeout(timer);
@@ -3546,7 +3941,7 @@ class SerialLink {
       /* Handled as disconnect below. */
     } finally {
       this.reader.releaseLock();
-      if (!this.closed) serialLost(this);
+      if (!this.closed) serialLost(this, this.port.reason);
     }
   }
   async close() {
@@ -3577,11 +3972,13 @@ function serialLost(link, reason = 'Seri bağlantı kesildi. Yeniden bağlanın.
   toast(reason);
   paint();
 }
-async function connect() {
-  if (!navigator.serial) {
+async function connect(probe = false) {
+  if (probe ? !navigator.usb : !navigator.serial) {
     modal(
-      'Web Serial kullanılamıyor',
-      '<p>Paneli bilgisayarınızda Chrome veya Edge ile açın. Güvenli bağlam ve seri port erişimi gerekir. Simülasyonu çevrimdışı kullanabilirsiniz.</p>',
+      probe ? 'WebUSB kullanılamıyor' : 'Web Serial kullanılamıyor',
+      '<p>Paneli bilgisayarınızda Chrome veya Edge ile açın. Güvenli bağlam ve ' +
+        (probe ? 'USB' : 'seri port') +
+        ' erişimi gerekir. Simülasyonu çevrimdışı kullanabilirsiniz.</p>',
     );
     return;
   }
@@ -3589,13 +3986,20 @@ async function connect() {
   try {
     connecting = true;
     paint();
-    link = new SerialLink(await navigator.serial.requestPort());
+    link = probe
+      ? new SerialLink(
+          new StlinkPort(await navigator.usb.requestDevice({ filters: STLINK_USB })),
+          'ST-LINK',
+        )
+      : new SerialLink(await navigator.serial.requestPort());
+    if (probe) link.port.onFrame = (f) => wireFrame(link, f);
     await link.open();
     monitor.reset();
     $('filter').value = 'all';
     $('query').value = '';
     link.epoch = performance.now();
     serial = link;
+    linkName = probe ? 'ST-LINK' : 'Seri port';
     sim = null;
     abortedLink = false;
     dropEvery = 0;
@@ -3604,19 +4008,35 @@ async function connect() {
     lastClock = performance.now();
     link.listen(bench);
     scanUntil = 0;
-    log('Seri port açıldı · 115200 bit/s. UART4 geçidi sorgulanıyor.');
+    log(
+      probe
+        ? 'ST-LINK ' + link.port.probe.name + ' bağlandı. N01 geçidi sorgulanıyor.'
+        : 'Seri port açıldı · 115200 bit/s. UART4 geçidi sorgulanıyor.',
+    );
     link.identify();
   } catch (e) {
     if (link) await link.close();
     if (e.name !== 'NotFoundError') {
-      log('Seri port açılamadı. ' + e.message, 'error');
-      toast('Seri port açılamadı.');
+      if (probe) {
+        // SecurityError and NetworkError mean another program or a missing driver.
+        const taken = ['SecurityError', 'NetworkError', 'InvalidStateError'].includes(e.name);
+        const text = taken
+          ? 'ST-LINK açılamadı. STM32CubeProgrammer, CubeIDE veya IAR açıksa kapatın. Windows’ta ST-LINK USB sürücüsünü kurun.'
+          : e.message;
+        log(text + (taken ? ' (' + e.message + ')' : ''), 'error');
+        modal('ST-LINK bağlantısı kurulamadı', '<p id="linkError"></p>');
+        set('linkError', text);
+      } else {
+        log('Seri port açılamadı. ' + e.message, 'error');
+        toast('Seri port açılamadı.');
+      }
     }
   } finally {
     connecting = false;
     paint();
   }
 }
+$('swd').onclick = () => connect(true);
 $('port').onclick = async () => {
   if (!serial) return connect();
   const prior = serial;
@@ -3628,7 +4048,7 @@ $('port').onclick = async () => {
   await prior.close();
   connecting = false;
   bench.disconnected();
-  log('Seri port kapatıldı. Simülasyona dönmek için ağ ayarlarını açın.');
+  log(prior.name + ' bağlantısı kapatıldı. Simülasyona dönmek için ağ ayarlarını açın.');
   paint();
 };
 $('setup').onsubmit = (e) => {
@@ -3645,7 +4065,7 @@ $('setup').onsubmit = (e) => {
     bench.start(config());
     if (monitor.endSnapshot) monitor.freeze(false);
     if (
-      sim &&
+      (sim || wireTrace()) &&
       monitor.firstTest &&
       !monitor.snapshot &&
       $('filter').value === 'all' &&
@@ -3884,9 +4304,11 @@ $('help').onclick = () =>
     '<p><strong>1 · Ağı seçin</strong><br>Simülasyon 40 sanal kartla başlar. Ağ ayarlarından kart sayısını ve yapay paket kaybını değiştirebilirsiniz.</p>' +
       '<p><strong>2 · Uçları belirleyin</strong><br>Düğüm numarasına tıklayıp kaynak veya hedef seçin. Veri hızı tüm hatta uygulanır. Nominal hız 500 kbit/s olarak kalır.</p>' +
       '<p><strong>3 · Özel veri</strong><br>Özel HEX deseninde baytları 01 AF 0C gibi girin. Boyutla eşleşmeyen veri gönderilmez. Bit grafiği yükün mantıksal önizlemesidir. Fiziksel sinyal veya bit doldurma gösterilmez.</p>' +
-      '<p><strong>4 · Mesaj izleme</strong><br>Bir satıra tıklayarak tüm baytları açın. Görüntüyü dondurmak trafiği durdurmaz. Tampon en son 5.000 kaydı saklar. Test verisi ve Kayıplar filtreleri son testi gösterir. Seri bağlantıda yalnızca geçit komut ve durum kayıtları vardır.</p>' +
+      '<p><strong>4 · Mesaj izleme</strong><br>Bir satıra tıklayarak tüm baytları açın. Görüntüyü dondurmak trafiği durdurmaz. Tampon en son 5.000 kaydı saklar. Test verisi ve Kayıplar filtreleri son testi gösterir. ST-LINK bağlantısında N01 kartının hatta gördüğü gerçek CAN çerçeveleri görünür. UART4 bağlantısında yalnızca geçit komut ve durum kayıtları vardır.</p>' +
       '<p><strong>5 · Testi çalıştırın</strong><br>Tüm kartlar onay verince veri akışı başlar. Sekmeyi ön planda tutun. Sonuçları Test geçmişi bölümünden CSV olarak indirin.</p>' +
-      '<p><strong>Fiziksel bağlantı</strong><br>N01 üzerinde UART4, 115200 8N1. PC10 (TX) → adaptör RX, PC11 (RX) ← adaptör TX ve ortak GND. Yalnızca 3,3 V mantık kullanın. MCP2518FD MISO hattı yüksek empedansta veya ayrılmış olmalıdır. SPI profilleri şu an sadece simülasyonda kullanılabilir. Panel donanım anahtarını değiştirmez.</p>',
+      '<p><strong>Mesajın ulaştığını doğrulama</strong><br>TX kuyruğu kaynağın gönderime verdiği, Alınan RX ise hedef kartın sırasını ve tüm baytlarını doğruladığı paketleri sayar. TX ile RX eşit, kayıp 0 ise paketlerin tamamı hedefe doğru ulaşmıştır.</p>' +
+      '<p><strong>ST-LINK bağlantısı</strong><br>ST-LINK/V2’yi N01 kartının programlama konnektörüne takın. SWCLK, SWDIO ve GND yeterlidir. Kart kendi beslemesiyle çalışmalıdır. STM32CubeProgrammer, CubeIDE ve IAR kapalı olmalıdır. İşlemci durdurulmaz.</p>' +
+      '<p><strong>UART4 bağlantısı</strong><br>N01 üzerinde UART4, 115200 8N1. PC10 (TX) → adaptör RX, PC11 (RX) ← adaptör TX ve ortak GND. Yalnızca 3,3 V mantık kullanın. MCP2518FD MISO hattı yüksek empedansta veya ayrılmış olmalıdır. SPI profilleri şu an sadece simülasyonda kullanılabilir. Panel donanım anahtarını değiştirmez.</p>',
   );
 
 function graph() {
@@ -4003,6 +4425,7 @@ function paint() {
         : 'Bağlantı yok';
   $('lab').querySelector('i').innerHTML = icon(sim ? 'flask' : 'plug');
   $('port').querySelector('span').textContent = wired ? 'Bağlantıyı kes' : 'Seri porta bağlan';
+  show('swd', !wired);
   $('port').title = $('port').textContent;
   $('port').setAttribute('aria-label', $('port').textContent);
   set(
@@ -4011,13 +4434,17 @@ function paint() {
       ? 'Sanal ağ · Fiziksel ölçüm yapılmıyor' + (dropEvery ? ' · Kayıp 1/' + dropEvery : '')
       : wired
         ? probing
-          ? 'UART4 geçidi aranıyor…'
-          : 'UART4 · ' + addr(serial.gateway.id) + ' · 115200 bit/s · 8N1'
+          ? serial.name + ' geçidi aranıyor…'
+          : serial.name +
+            ' · ' +
+            addr(serial.gateway.id) +
+            (wireTrace() ? ' · ' + serial.port.probe.name + ' · SWD' : ' · 115200 bit/s · 8N1')
         : 'Seri port kapalı',
   );
   $('lab').disabled =
     $('defaults').disabled =
     $('port').disabled =
+    $('swd').disabled =
     $('fields').disabled =
       busy || connecting;
   $('past').disabled = busy;
@@ -4098,7 +4525,7 @@ function paint() {
     $(k).className = (val.length > 7 ? 'compact ' : '') + (k === 'loss' && r?.lost ? 'bad' : '');
   }
   const problems = probing
-    ? 'UART4 yanıtı bekleniyor.'
+    ? serial.name + ' yanıtı bekleniyor.'
     : abortedLink
       ? 'Ağ geçidi bağlı değil. Yeniden bağlanın veya ağ ayarlarından simülasyona dönün.'
       : !sim && c.route !== serial?.gateway?.route

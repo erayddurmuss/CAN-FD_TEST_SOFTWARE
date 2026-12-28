@@ -29,7 +29,7 @@ def boot(path, address, route):
     cpu = Uc(UC_ARCH_ARM, UC_MODE_MCLASS | UC_MODE_THUMB)
     cpu.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M7)
     for base, size in [(FLASH, 0x200000), (DTCM, STACK-DTCM), (0x1FF1E000, 0x2000),
-                       (0x40000000, 0x200000), (0x51008000, 0x1000), (0x52000000, 0x200000),
+                       (0x38000000, 0x10000), (0x40000000, 0x200000), (0x51008000, 0x1000), (0x52000000, 0x200000),
                        (0x58000000, 0x200000), (0xE0000000, 0x200000), (0x5C000000, 0x100000)]:
         cpu.mem_map(base, size)
 
@@ -76,6 +76,9 @@ def boot(path, address, route):
     assert read(sym['SystemCoreClock']) == 200000000
     assert cpu.mem_read(sym['bench_board_state'], 1)[0] == 1
     assert bool(read(UART) & 1) == (address == 1)
+    # The debugger mailbox tells the panel which board it is attached to.
+    assert [read(0x38000000 + 4*i) for i in range(5)] == [
+        0x4C444643, 1, address | route << 8 | int(address == 1) << 16, 1, 0]
     can = 0x4000A000 + (route-1) * 0x400
     assert read(can + 0x1C) == 0x1E007E1F
     assert read(can + 0x0C) == 0x801E77
@@ -83,7 +86,7 @@ def boot(path, address, route):
     loc = sym['_sidata'] - FLASH + sym['bench_board_config'] - sym['_sdata']
     image[loc:loc+3] = bytes(3)
     return SimpleNamespace(cpu=cpu, can=can, read=read, write=write, call=call,
-                           poll=sym['bench_board_poll'], code=image)
+                           poll=sym['bench_board_poll'], init=sym['bench_board_init'], code=image)
 
 
 def main():

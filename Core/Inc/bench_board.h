@@ -25,13 +25,17 @@ extern volatile enum BenchBoardState bench_board_state;
 void bench_board_init(void);
 void bench_board_poll(void);
 
-/* Only the gateway opens UART4. The first UART failure is latched until
- * hardware reset. Bits 0..3 follow USART_ISR (PE, FE, NE, ORE). */
+/* Only the gateway opens UART4. PC10/PC11 may be unconnected when the PC uses
+ * the ST-LINK, so noise before the first identified UART host is discarded.
+ * After that the first failure is latched until hardware reset. An ST-LINK
+ * session releases both pins. Bits 0..3 follow USART_ISR (PE, FE, NE, ORE). */
 enum BenchUartError {
     UART_RX_FULL = 0x10, UART_TX_FULL = 0x20, UART_INIT_ERROR = 0x40
 };
 extern volatile uint32_t bench_uart_error;
 bool bench_uart_open(void);
+void bench_uart_close(void);
+bool bench_uart_failed(void); /* An identified UART host lost its link. */
 void UART4_IRQHandler(void);
 bool bench_board_serial_poll(void);
 void bench_board_serial_write(const char *bytes, uint16_t len);

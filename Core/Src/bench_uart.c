@@ -1,6 +1,7 @@
 /* PC link for the gateway only, STM32H753 UART4 on PC10/PC11 at 115200 8N1.
  * Interrupts move bytes only. Protocol, FDCAN and timers run in foreground. */
 #include "bench_board.h"
+#include "bench_swd.h"
 #include "main.h"
 
 /* Single producer/consumer per queue. Aligned word counters wrap modulo 2^32.
@@ -14,6 +15,7 @@
 static volatile uint8_t rx[RX_CAP], tx[TX_CAP];
 static volatile uint32_t rx_put, rx_take, tx_put, tx_take;
 volatile uint32_t bench_uart_error;
+static bool uart_host; /* A valid query was answered over UART4. */
 
 bool bench_uart_open(void)
 {
@@ -57,6 +59,25 @@ bool bench_uart_open(void)
     return true;
 }
 
+bool bench_uart_failed(void)
+{
+    return bench_uart_error && uart_host;
+}
+
+/* The PC took over through the ST-LINK. Leave PC10/PC11 in their reset state
+ * (analog), so that nothing on the shared SPI3 nets can disturb the test. */
+void bench_uart_close(void)
+{
+    HAL_NVIC_DisableIRQ(UART4_IRQn);
+    UART4->CR1 = 0;
+    UART4->CR3 = 0;
+    HAL_GPIO_DeInit(GPIOC, GPIO_PIN_10 | GPIO_PIN_11);
+    rx_take = rx_put;
+    tx_take = tx_put;
+    bench_uart_error = 0;
+    uart_host = false;
+}
+
 void UART4_IRQHandler(void)
 {
     uint32_t flags = UART4->ISR;
@@ -93,6 +114,11 @@ void UART4_IRQHandler(void)
 
 void bench_board_serial_write(const char *bytes, uint16_t len)
 {
+    if (bench_swd_active()) {
+        bench_swd_write(bytes, len);
+        return;
+    }
+    if (bytes[0] == 'G') uart_host = true;
     uint32_t pos = tx_put;
     /* Never enqueue a truncated reply. Preserve space for the final fault. */
     uint32_t limit = (bench_board_state == BOARD_ACTIVE) ? TX_CAP - FAULT_RESERVE : TX_CAP;
@@ -109,6 +135,21 @@ void bench_board_serial_write(const char *bytes, uint16_t len)
 
 bool bench_board_serial_poll(void)
 {
+    if (bench_swd_active()) {
+        char line[64];
+        unsigned count = bench_swd_read(line, sizeof line);
+        if (count) bench_board_feed(line, (uint16_t)count);
+        return true;
+    }
+    if (bench_uart_error && !uart_host) {
+        /* Nobody uses this port yet. Discard the noise and keep listening. */
+        const char end = '\n';
+        rx_take = rx_put;
+        bench_uart_error = 0;
+        bench_board_feed(&end, 1);
+        SET_BIT(UART4->CR3, USART_CR3_EIE);
+        SET_BIT(UART4->CR1, USART_CR1_RXNEIE);
+    }
     /* At most one command dispatch per poll. A management frame can wait
      * up to 20 ms for a hardware ACK while IRQs keep buffering UART bytes. */
     for (unsigned i = 0; i < 64 && rx_take != rx_put && !bench_uart_error; ++i) {
@@ -118,5 +159,5 @@ bool bench_board_serial_poll(void)
         bench_board_feed(&byte, 1);
         if (byte == '\n') break;
     }
-    return !bench_uart_error;
+    return !bench_uart_failed();
 }

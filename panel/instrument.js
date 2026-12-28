@@ -150,7 +150,9 @@ function inspectFrame(f) {
       '</pre><button id="copyFrame" class="btn">Veriyi kopyala</button><p>' +
       (f.host
         ? 'Geçit protokolü kaydı. Zaman damgası bilgisayara aittir.'
-        : 'Sanal hat kaydı. Gönderim kaydı tek başına teslim onayı sayılmaz.') +
+        : f.wire
+          ? 'N01 kartının gerçek CAN hattında gördüğü çerçeve. Hedefe ulaştığını Alınan RX sayacı doğrular.'
+          : 'Sanal hat kaydı. Gönderim kaydı tek başına teslim onayı sayılmaz.') +
       '</p>',
   );
   $('copyFrame').onclick = () => copyText(v[8]);
@@ -169,10 +171,12 @@ function drawMonitor(force = false) {
   monitor.dirty = false;
   const frozen = !!monitor.snapshot;
   const idColumn = $('traceScroll').querySelector('thead th:nth-child(2)');
-  const title = sim ? 'CAN ID [hex]' : 'Protokol ID';
+  const wire = wireTrace();
+  const title = sim || wire ? 'CAN ID [hex]' : 'Protokol ID';
   if (idColumn.textContent !== title) idColumn.textContent = title;
   for (const option of $('filter').options) {
-    if (['data', 'dropped'].includes(option.value)) option.disabled = !sim;
+    if (option.value === 'data') option.disabled = !sim && !wire;
+    if (option.value === 'dropped') option.disabled = !sim;
   }
   const list = monitor.filtered();
   monitor.page = Math.max(0, Math.min(monitor.page, Math.ceil(list.length / monitor.pageSize) - 1));
@@ -192,7 +196,14 @@ function drawMonitor(force = false) {
   set(
     'traceMode',
     (monitor.endSnapshot ? 'Test sonu' : frozen ? 'Donduruldu' : 'Canlı') +
-      (sim ? ' · Sanal hat' : serial ? ' · Geçit mesajları' : ' · Bağlantı yok'),
+      (sim
+        ? ' · Sanal hat'
+        : wire
+          ? ' · Gerçek CAN hattı' +
+            (serial.port.lost ? ' · ' + fmt(serial.port.lost) + ' kayıt gösterilemedi' : '')
+          : serial
+            ? ' · Geçit mesajları'
+            : ' · Bağlantı yok'),
   );
   set(
     'traceCount',

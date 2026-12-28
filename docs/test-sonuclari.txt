@@ -41,3 +41,21 @@ PASS FDCAN2: 3120 sessions, all 1560 directed pairs at 2/5 Mbit/s
 PASS bundled panel: selection, reports, recovery, stop, loss, viewports, simulated serial disconnect
 PASS random pair, manual HEX, trace bytes, exports, rescan and Bus-Off indicators
 PASS wrong UART4 nonce with valid status stream: controls locked, no CAN commands
+PASS ST-LINK FDCAN1 2 Mbit/s N1 -> N2, 20 x 64 bytes verified by target and seen in trace, 2 boards
+PASS ST-LINK FDCAN1 2 Mbit/s N2 -> N1, 20 x 64 bytes verified by target and seen in trace, 2 boards
+PASS ST-LINK FDCAN1 5 Mbit/s N1 -> N2, 20 x 64 bytes verified by target and seen in trace, 2 boards
+PASS ST-LINK FDCAN1 5 Mbit/s N2 -> N1, 20 x 64 bytes verified by target and seen in trace, 2 boards
+PASS ST-LINK FDCAN1 8 Mbit/s N1 -> N2, 20 x 64 bytes verified by target and seen in trace, 2 boards
+PASS ST-LINK FDCAN1 8 Mbit/s N2 -> N1, 20 x 64 bytes verified by target and seen in trace, 2 boards
+PASS ST-LINK FDCAN1 2 Mbit/s N1 -> N2, 600 x 7 bytes verified by target and seen in trace, 2 boards
+PASS ST-LINK FDCAN1 2 Mbit/s N1 -> N3, 5 x 64 bytes verified by target and seen in trace, 40 boards
+PASS ST-LINK FDCAN1 8 Mbit/s N3 -> N5, 5 x 64 bytes verified by target and seen in trace, 40 boards
+PASS ST-LINK FDCAN2 2 Mbit/s N1 -> N2, 20 x 64 bytes verified by target and seen in trace, 2 boards
+PASS ST-LINK FDCAN2 2 Mbit/s N2 -> N1, 20 x 64 bytes verified by target and seen in trace, 2 boards
+PASS ST-LINK FDCAN2 5 Mbit/s N1 -> N2, 20 x 64 bytes verified by target and seen in trace, 2 boards
+PASS ST-LINK FDCAN2 5 Mbit/s N2 -> N1, 20 x 64 bytes verified by target and seen in trace, 2 boards
+PASS ST-LINK FDCAN2 2 Mbit/s N1 -> N2, 600 x 7 bytes verified by target and seen in trace, 2 boards
+PASS ST-LINK FDCAN2 2 Mbit/s N1 -> N3, 5 x 64 bytes verified by target and seen in trace, 40 boards
+PASS ST-LINK FDCAN2 5 Mbit/s N3 -> N5, 5 x 64 bytes verified by target and seen in trace, 40 boards
+PASS ST-LINK: refusals explained, live bus trace, 2 and 8 Mbit/s runs, unplug and reconnect
+PASS WebUSB is available to the panel opened as a local file

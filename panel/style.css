@@ -202,12 +202,14 @@ header button:hover:not(:disabled) {
   gap: 14px;
 }
 #port,
+#swd,
 #lab {
   height: 31px;
   font-size: 12px;
   padding: 0 10px;
 }
-#port {
+#port,
+#swd {
   border: 1px solid #57708b;
   color: white;
 }
@@ -1355,6 +1357,12 @@ dialog::backdrop {
     gap: 6px;
   }
 }
+@media (max-width: 1190px) {
+  #swd span,
+  #port span {
+    display: none;
+  }
+}
 @media (max-width: 880px) {
   header {
     gap: 12px;
@@ -1414,6 +1422,7 @@ dialog::backdrop {
     padding: 0 18px;
   }
   #lab,
+  #swd,
   #port {
     padding: 0 7px;
   }

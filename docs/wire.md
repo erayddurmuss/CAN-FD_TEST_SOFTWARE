@@ -19,6 +19,14 @@ G12345678010101010000000000000000000000DE7A
 
 The host retries once after 1 s and closes the port after 3 s without a matching response. No bus command is sent by the panel until a valid response arrives. This is a compatibility check, not an access control mechanism. Only profiles 1 and 2 are accepted. Never connect a second host to the gateway. Use the matching v3 panel and firmware together.
 
+## ST-LINK mailbox (Lab 3.1)
+
+The gateway also accepts the same `C`, `Q`, `S` and `G` lines through a RAM block at `0x38000000` (SRAM4), read and written by the debugger while the CPU runs. `Core/Inc/bench_swd.h` defines the layout and `panel/stlink.js` implements the host with WebUSB. Nothing is halted, reset or flashed.
+
+The host clears `open`, `up_take` and `down_put`, then writes a fresh nonzero session number to `open` and waits for the same value in `ack`. All positions are byte or record counts modulo 2^32. The host pads commands with NUL bytes to whole words. A board reset, an invalid position or a reply ring left unread for about 2 s with 40 boards clears `ack`. A closed session number is never accepted again. Losing the host stops a test through the missing KEEP, as with UART4. Opening a session releases UART4 and PC10/PC11 until reset.
+
+`trace` holds the last 512 CAN frames received or sent by the gateway with TIM2 timestamps. The board overwrites old records without waiting. The host counts and displays skipped records. Trace loss does not affect the test counters. A record marked as sent means that the controller accepted the frame. For commands it also means that transmission was confirmed.
+
 ## Firmware rules
 
 All boards run the same node engine. The platform supplies a provisioned unique address, 96-bit UID, physically selected route and a bus running at nominal 500 kbit/s with 2 Mbit/s data at boot. The gateway occupies one address. A scan requests status from already addressed nodes. It does not assign addresses or resolve CAN identifier collisions. Isolate the bench from unrelated CAN traffic. The CRC protects against accidental damage and does not authenticate commands.

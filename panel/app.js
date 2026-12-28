@@ -121,6 +121,7 @@ let results = [],
 let lastClock = performance.now(),
   lastPaint = 0,
   scanUntil = 0;
+let linkName = 'Seri port';
 let offline = new Set(),
   abortedLink = false;
 const phaseText = {
@@ -152,8 +153,8 @@ try {
 }
 function record(r) {
   // Keep the final frames for review even as idle heartbeats continue.
-  if (sim && !monitor.snapshot) monitor.freeze(true, true);
-  r.mode = sim ? 'Simülasyon' : 'Seri port';
+  if ((sim || wireTrace()) && !monitor.snapshot) monitor.freeze(true, true);
+  r.mode = sim ? 'Simülasyon' : linkName;
   r.lossEvery = sim ? dropEvery : 0;
   r.bad = bench.bad;
   results.unshift(r);
@@ -529,10 +530,31 @@ function setupSim() {
   changeSettings();
 }
 
+// Real CAN frames are available through the ST-LINK only.
+function wireTrace() {
+  return serial?.name === 'ST-LINK';
+}
+function wireFrame(link, f) {
+  if (serial !== link || !link.gateway) return;
+  const node = f.id > 0x100 && f.id <= 0x128 ? f.id - 0x100 : 0;
+  const c = bench.cfg;
+  // A test frame carries only a session tag. Its ends come from that session.
+  const known = f.brs && c && ((f.id >>> 20) & 255) === (c.run & 255);
+  monitor.add({
+    us: f.us,
+    id: f.id,
+    brs: f.brs,
+    data: f.data,
+    src: f.sent ? link.gateway.id : known ? c.src : node,
+    dst: known ? c.dst : 0,
+    wire: true,
+  });
+}
 // Serial framing never processes a fragment as a complete status.
 class SerialLink {
-  constructor(port) {
+  constructor(port, name = 'UART4') {
     this.port = port;
+    this.name = name;
     this.closed = false;
     this.writes = Promise.resolve();
   }
@@ -559,7 +581,10 @@ class SerialLink {
     }, 1000);
     this.timeout = setTimeout(() => {
       if (!this.gateway && !this.closed)
-        serialLost(this, 'Geçit yanıt vermedi. UART4 bağlantısını ve yazılım sürümünü kontrol edin.');
+        serialLost(
+          this,
+          'Geçit yanıt vermedi. ' + this.name + ' bağlantısını ve yazılım sürümünü kontrol edin.',
+        );
     }, 3000);
   }
   accept(line, manager) {
@@ -575,13 +600,13 @@ class SerialLink {
       manager.seen.set(gateway.uid, gateway.id);
       $('route').value = gateway.route;
       setScope(false);
-      log(addr(gateway.id) + ' geçidi doğrulandı · ' + ROUTES[gateway.route] + ' · UART4', 'ok');
+      log(addr(gateway.id) + ' geçidi doğrulandı · ' + ROUTES[gateway.route] + ' · ' + this.name, 'ok');
       scan();
       changeSettings();
       return;
     }
     if (line.startsWith('G') && gatewayResponse(line, this.nonce)) return;
-    monitor.serial(line, Math.floor((performance.now() - this.epoch) * 1000));
+    if (!wireTrace()) monitor.serial(line, Math.floor((performance.now() - this.epoch) * 1000));
     manager.ingest(line);
   }
   send(line) {
@@ -594,7 +619,7 @@ class SerialLink {
         const timer = setTimeout(() => serialLost(this), 1100);
         try {
           await this.writer.write(new TextEncoder().encode(line));
-          if (serial === this && line[0] === 'C')
+          if (serial === this && line[0] === 'C' && !wireTrace())
             monitor.serial(line, Math.floor((performance.now() - this.epoch) * 1000));
         } finally {
           clearTimeout(timer);
@@ -622,7 +647,7 @@ class SerialLink {
       /* Handled as disconnect below. */
     } finally {
       this.reader.releaseLock();
-      if (!this.closed) serialLost(this);
+      if (!this.closed) serialLost(this, this.port.reason);
     }
   }
   async close() {
@@ -653,11 +678,13 @@ function serialLost(link, reason = 'Seri bağlantı kesildi. Yeniden bağlanın.
   toast(reason);
   paint();
 }
-async function connect() {
-  if (!navigator.serial) {
+async function connect(probe = false) {
+  if (probe ? !navigator.usb : !navigator.serial) {
     modal(
-      'Web Serial kullanılamıyor',
-      '<p>Paneli bilgisayarınızda Chrome veya Edge ile açın. Güvenli bağlam ve seri port erişimi gerekir. Simülasyonu çevrimdışı kullanabilirsiniz.</p>',
+      probe ? 'WebUSB kullanılamıyor' : 'Web Serial kullanılamıyor',
+      '<p>Paneli bilgisayarınızda Chrome veya Edge ile açın. Güvenli bağlam ve ' +
+        (probe ? 'USB' : 'seri port') +
+        ' erişimi gerekir. Simülasyonu çevrimdışı kullanabilirsiniz.</p>',
     );
     return;
   }
@@ -665,13 +692,20 @@ async function connect() {
   try {
     connecting = true;
     paint();
-    link = new SerialLink(await navigator.serial.requestPort());
+    link = probe
+      ? new SerialLink(
+          new StlinkPort(await navigator.usb.requestDevice({ filters: STLINK_USB })),
+          'ST-LINK',
+        )
+      : new SerialLink(await navigator.serial.requestPort());
+    if (probe) link.port.onFrame = (f) => wireFrame(link, f);
     await link.open();
     monitor.reset();
     $('filter').value = 'all';
     $('query').value = '';
     link.epoch = performance.now();
     serial = link;
+    linkName = probe ? 'ST-LINK' : 'Seri port';
     sim = null;
     abortedLink = false;
     dropEvery = 0;
@@ -680,19 +714,35 @@ async function connect() {
     lastClock = performance.now();
     link.listen(bench);
     scanUntil = 0;
-    log('Seri port açıldı · 115200 bit/s. UART4 geçidi sorgulanıyor.');
+    log(
+      probe
+        ? 'ST-LINK ' + link.port.probe.name + ' bağlandı. N01 geçidi sorgulanıyor.'
+        : 'Seri port açıldı · 115200 bit/s. UART4 geçidi sorgulanıyor.',
+    );
     link.identify();
   } catch (e) {
     if (link) await link.close();
     if (e.name !== 'NotFoundError') {
-      log('Seri port açılamadı. ' + e.message, 'error');
-      toast('Seri port açılamadı.');
+      if (probe) {
+        // SecurityError and NetworkError mean another program or a missing driver.
+        const taken = ['SecurityError', 'NetworkError', 'InvalidStateError'].includes(e.name);
+        const text = taken
+          ? 'ST-LINK açılamadı. STM32CubeProgrammer, CubeIDE veya IAR açıksa kapatın. Windows’ta ST-LINK USB sürücüsünü kurun.'
+          : e.message;
+        log(text + (taken ? ' (' + e.message + ')' : ''), 'error');
+        modal('ST-LINK bağlantısı kurulamadı', '<p id="linkError"></p>');
+        set('linkError', text);
+      } else {
+        log('Seri port açılamadı. ' + e.message, 'error');
+        toast('Seri port açılamadı.');
+      }
     }
   } finally {
     connecting = false;
     paint();
   }
 }
+$('swd').onclick = () => connect(true);
 $('port').onclick = async () => {
   if (!serial) return connect();
   const prior = serial;
@@ -704,7 +754,7 @@ $('port').onclick = async () => {
   await prior.close();
   connecting = false;
   bench.disconnected();
-  log('Seri port kapatıldı. Simülasyona dönmek için ağ ayarlarını açın.');
+  log(prior.name + ' bağlantısı kapatıldı. Simülasyona dönmek için ağ ayarlarını açın.');
   paint();
 };
 $('setup').onsubmit = (e) => {
@@ -721,7 +771,7 @@ $('setup').onsubmit = (e) => {
     bench.start(config());
     if (monitor.endSnapshot) monitor.freeze(false);
     if (
-      sim &&
+      (sim || wireTrace()) &&
       monitor.firstTest &&
       !monitor.snapshot &&
       $('filter').value === 'all' &&
@@ -960,9 +1010,11 @@ $('help').onclick = () =>
     '<p><strong>1 · Ağı seçin</strong><br>Simülasyon 40 sanal kartla başlar. Ağ ayarlarından kart sayısını ve yapay paket kaybını değiştirebilirsiniz.</p>' +
       '<p><strong>2 · Uçları belirleyin</strong><br>Düğüm numarasına tıklayıp kaynak veya hedef seçin. Veri hızı tüm hatta uygulanır. Nominal hız 500 kbit/s olarak kalır.</p>' +
       '<p><strong>3 · Özel veri</strong><br>Özel HEX deseninde baytları 01 AF 0C gibi girin. Boyutla eşleşmeyen veri gönderilmez. Bit grafiği yükün mantıksal önizlemesidir. Fiziksel sinyal veya bit doldurma gösterilmez.</p>' +
-      '<p><strong>4 · Mesaj izleme</strong><br>Bir satıra tıklayarak tüm baytları açın. Görüntüyü dondurmak trafiği durdurmaz. Tampon en son 5.000 kaydı saklar. Test verisi ve Kayıplar filtreleri son testi gösterir. Seri bağlantıda yalnızca geçit komut ve durum kayıtları vardır.</p>' +
+      '<p><strong>4 · Mesaj izleme</strong><br>Bir satıra tıklayarak tüm baytları açın. Görüntüyü dondurmak trafiği durdurmaz. Tampon en son 5.000 kaydı saklar. Test verisi ve Kayıplar filtreleri son testi gösterir. ST-LINK bağlantısında N01 kartının hatta gördüğü gerçek CAN çerçeveleri görünür. UART4 bağlantısında yalnızca geçit komut ve durum kayıtları vardır.</p>' +
       '<p><strong>5 · Testi çalıştırın</strong><br>Tüm kartlar onay verince veri akışı başlar. Sekmeyi ön planda tutun. Sonuçları Test geçmişi bölümünden CSV olarak indirin.</p>' +
-      '<p><strong>Fiziksel bağlantı</strong><br>N01 üzerinde UART4, 115200 8N1. PC10 (TX) → adaptör RX, PC11 (RX) ← adaptör TX ve ortak GND. Yalnızca 3,3 V mantık kullanın. MCP2518FD MISO hattı yüksek empedansta veya ayrılmış olmalıdır. SPI profilleri şu an sadece simülasyonda kullanılabilir. Panel donanım anahtarını değiştirmez.</p>',
+      '<p><strong>Mesajın ulaştığını doğrulama</strong><br>TX kuyruğu kaynağın gönderime verdiği, Alınan RX ise hedef kartın sırasını ve tüm baytlarını doğruladığı paketleri sayar. TX ile RX eşit, kayıp 0 ise paketlerin tamamı hedefe doğru ulaşmıştır.</p>' +
+      '<p><strong>ST-LINK bağlantısı</strong><br>ST-LINK/V2’yi N01 kartının programlama konnektörüne takın. SWCLK, SWDIO ve GND yeterlidir. Kart kendi beslemesiyle çalışmalıdır. STM32CubeProgrammer, CubeIDE ve IAR kapalı olmalıdır. İşlemci durdurulmaz.</p>' +
+      '<p><strong>UART4 bağlantısı</strong><br>N01 üzerinde UART4, 115200 8N1. PC10 (TX) → adaptör RX, PC11 (RX) ← adaptör TX ve ortak GND. Yalnızca 3,3 V mantık kullanın. MCP2518FD MISO hattı yüksek empedansta veya ayrılmış olmalıdır. SPI profilleri şu an sadece simülasyonda kullanılabilir. Panel donanım anahtarını değiştirmez.</p>',
   );
 
 function graph() {
@@ -1079,6 +1131,7 @@ function paint() {
         : 'Bağlantı yok';
   $('lab').querySelector('i').innerHTML = icon(sim ? 'flask' : 'plug');
   $('port').querySelector('span').textContent = wired ? 'Bağlantıyı kes' : 'Seri porta bağlan';
+  show('swd', !wired);
   $('port').title = $('port').textContent;
   $('port').setAttribute('aria-label', $('port').textContent);
   set(
@@ -1087,13 +1140,17 @@ function paint() {
       ? 'Sanal ağ · Fiziksel ölçüm yapılmıyor' + (dropEvery ? ' · Kayıp 1/' + dropEvery : '')
       : wired
         ? probing
-          ? 'UART4 geçidi aranıyor…'
-          : 'UART4 · ' + addr(serial.gateway.id) + ' · 115200 bit/s · 8N1'
+          ? serial.name + ' geçidi aranıyor…'
+          : serial.name +
+            ' · ' +
+            addr(serial.gateway.id) +
+            (wireTrace() ? ' · ' + serial.port.probe.name + ' · SWD' : ' · 115200 bit/s · 8N1')
         : 'Seri port kapalı',
   );
   $('lab').disabled =
     $('defaults').disabled =
     $('port').disabled =
+    $('swd').disabled =
     $('fields').disabled =
       busy || connecting;
   $('past').disabled = busy;
@@ -1174,7 +1231,7 @@ function paint() {
     $(k).className = (val.length > 7 ? 'compact ' : '') + (k === 'loss' && r?.lost ? 'bad' : '');
   }
   const problems = probing
-    ? 'UART4 yanıtı bekleniyor.'
+    ? serial.name + ' yanıtı bekleniyor.'
     : abortedLink
       ? 'Ağ geçidi bağlı değil. Yeniden bağlanın veya ağ ayarlarından simülasyona dönün.'
       : !sim && c.route !== serial?.gateway?.route

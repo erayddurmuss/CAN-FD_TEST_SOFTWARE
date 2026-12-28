@@ -26,6 +26,7 @@
         <button id="lab" title="Çalışma modu ve ağ ayarları">
           <i data-icon="flask"></i><span>Simülasyon</span><i data-icon="down"></i>
         </button>
+        <button id="swd" title="ST-LINK ile bağlan" aria-label="ST-LINK ile bağlan"><i data-icon="plug"></i>ST-LINK<span>ile bağlan</span></button>
         <button id="port"><i data-icon="plug"></i><span>Seri porta bağlan</span></button>
         <button id="help" title="Kullanım kılavuzu" aria-label="Kullanım kılavuzu">
           <i data-icon="help"></i>
@@ -360,7 +361,7 @@
     </main>
     <footer>
       <span id="footerMode">Sanal ağ · Fiziksel ölçüm yapılmıyor</span><span id="channel"></span
-      ><span class="right">CAN FD · 29 bit</span><span>Nominal 500 kbit/s</span><span>v3.0</span>
+      ><span class="right">CAN FD · 29 bit</span><span>Nominal 500 kbit/s</span><span>v3.1</span>
     </footer>
     <dialog id="dialog">
       <div class="pane-title">
@@ -373,6 +374,7 @@
     <script src="firmware.js"></script>
     <script src="sim.js"></script>
     <script src="controller.js"></script>
+    <script src="stlink.js"></script>
     <script src="instrument.js"></script>
     <script src="app.js"></script>
   </body>
