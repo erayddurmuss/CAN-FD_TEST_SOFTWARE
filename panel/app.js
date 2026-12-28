@@ -121,6 +121,7 @@ let results = [],
 let lastClock = performance.now(),
   lastPaint = 0,
   scanUntil = 0;
+let lastSearch = 0;
 let linkName = 'Seri port';
 let offline = new Set(),
   abortedLink = false;
@@ -477,7 +478,14 @@ $('payload').onscroll = () => {
 };
 $('route').onchange = () => {
   if (sim) setupSim();
-  else changeSettings();
+  else {
+    // The gateway moves to the chosen connector and looks for the boards there.
+    changeSettings();
+    bench.clear();
+    bench.phase = 'idle';
+    log('Kanal ' + ROUTES[num('route')] + ' olarak seçildi. Kabloyu bu konnektöre takın.');
+    scan();
+  }
 };
 $('swap').onclick = () => {
   const a = $('src').value;
@@ -506,7 +514,7 @@ function scan() {
   // A scan must not inherit a previous sweep. Keep UID collision history.
   bench.nodes.clear();
   scanUntil = bench.now + 900;
-  issueCommand(OP.SCAN);
+  bench.send(request(OP.SCAN, { route: num('route') }));
   paint();
 }
 $('scan').onclick = scan;
@@ -608,6 +616,9 @@ class SerialLink {
     if (line.startsWith('G') && gatewayResponse(line, this.nonce)) return;
     if (!wireTrace()) monitor.serial(line, Math.floor((performance.now() - this.epoch) * 1000));
     manager.ingest(line);
+    // The gateway reports the connector it uses at the moment.
+    const now = manager.nodes.get(this.gateway.id);
+    if (now && now.route <= 2) this.gateway.route = now.route;
   }
   send(line) {
     if (!this.gateway && line[0] !== 'Q') return;
@@ -1120,7 +1131,8 @@ function paint() {
     r = bench.result;
   const wired = !!serial;
   const probing = wired && !serial.gateway;
-  $('route').disabled = !sim;
+  $('route').disabled = !sim && !serial?.gateway;
+  for (const o of $('route').options) o.disabled = !sim && o.value > 2;
   $('lab').className = wired ? 'wired' : '';
   $('lab').querySelector('span').textContent = sim
     ? 'Simülasyon'
@@ -1271,11 +1283,26 @@ setInterval(() => {
   bench.tick(bench.now + passed);
   if (scanUntil && bench.now >= scanUntil) {
     scanUntil = 0;
+    const actual = serial?.gateway?.route;
+    if (actual && num('route') !== actual) {
+      $('route').value = actual;
+      changeSettings();
+      const text = 
+        'N01 kanalı değiştirmedi. İki kanal için kartlara FDCAN1-2 klasöründeki HEX dosyalarını yükleyin.';
+      log(text, 'warn');
+      toast(text);
+    }
     const found = bench.ids.filter((i) => healthy(bench.visible(i))).length;
     log(
       'Ağ taraması tamamlandı · ' + found + ' / ' + size + ' düğüm aktif.',
       found === size ? 'ok' : 'warn',
     );
+  }
+  // Boards appear by themselves after the cable or power has been moved.
+  if (serial?.gateway && !bench.busy && !scanUntil && now - lastSearch > 2500) {
+    lastSearch = now;
+    if (bench.ids.some((i) => !bench.visible(i)))
+      bench.send(request(OP.SCAN, { route: num('route') }));
   }
   if (now - lastPaint > 160) {
     paint();

@@ -59,3 +59,16 @@ PASS ST-LINK FDCAN2 2 Mbit/s N1 -> N3, 5 x 64 bytes verified by target and seen 
 PASS ST-LINK FDCAN2 5 Mbit/s N3 -> N5, 5 x 64 bytes verified by target and seen in trace, 40 boards
 PASS ST-LINK: refusals explained, live bus trace, 2 and 8 Mbit/s runs, unplug and reconnect
 PASS WebUSB is available to the panel opened as a local file
+PASS FDCAN1 2 Mbit/s N1 -> N3
+PASS FDCAN1 5 Mbit/s N1 -> N3
+PASS FDCAN1 8 Mbit/s N1 -> N3
+PASS FDCAN1 8 Mbit/s N2 -> N1
+PASS live move to FDCAN2 after Bus-Off, no reset or reflash
+PASS FDCAN2 2 Mbit/s N3 -> N1
+PASS FDCAN2 5 Mbit/s N3 -> N1
+PASS FDCAN1 2 Mbit/s N1 -> N2
+PASS cable pulled during a test, reported, next connector works
+PASS FDCAN1 5 Mbit/s N2 -> N3
+PASS FDCAN2 5 Mbit/s N1 -> N3
+PASS boards power-cycled while moving the cable
+PASS all 120 Intel HEX reset vectors to first poll, FPU, RAM, profiles and gateway selection

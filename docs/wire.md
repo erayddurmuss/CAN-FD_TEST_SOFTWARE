@@ -19,6 +19,12 @@ G12345678010101010000000000000000000000DE7A
 
 The host retries once after 1 s and closes the port after 3 s without a matching response. No bus command is sent by the panel until a valid response arrives. This is a compatibility check, not an access control mechanism. Only profiles 1 and 2 are accepted. Never connect a second host to the gateway. Use the matching v3 panel and firmware together.
 
+## Two connectors (Lab 3.2)
+
+Images built with route 0 keep FDCAN1 and FDCAN2 open. One is active at a time and reported as the route in status frames. The host puts the wanted route (1 or 2) in byte 6 of SCAN. The gateway switches before sending the SCAN on that connector. A peer follows when it receives a SCAN on its inactive connector. READY and RUNNING nodes never switch. A switch discards the previous run as RESET does, and keeps the data rate of each controller. Peers send nothing until they hear the gateway after boot. Zero in byte 6 and single-route images keep the current route.
+
+A port error ends a running test with FAULT but does not latch the board. The controller is restarted at most once per second. An idle node does not latch Bus-Off on an open connector.
+
 ## ST-LINK mailbox (Lab 3.1)
 
 The gateway also accepts the same `C`, `Q`, `S` and `G` lines through a RAM block at `0x38000000` (SRAM4), read and written by the debugger while the CPU runs. `Core/Inc/bench_swd.h` defines the layout and `panel/stlink.js` implements the host with WebUSB. Nothing is halted, reset or flashed.

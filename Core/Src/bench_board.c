@@ -44,6 +44,14 @@ static bool gateway;
  * last queued frame which may still be pending after the node reaches DONE. */
 static uint32_t data_pending, data_since[8];
 
+/* Route 0: both connectors are open and one is active at a time. Moving the
+ * cable must never need a reset, so port errors only end the current test. */
+static bool dual;
+static bool linked;      /* Peers stay silent until the gateway is heard. */
+static uint8_t active;   /* 1 or 2 */
+static uint8_t port_rate[2];
+static uint32_t restarted[2];
+
 __weak bool bench_board_open_external(uint8_t route, BenchPort *p)
 {
     (void)route;
@@ -282,8 +290,134 @@ static bool fd_health(void *ctx, uint8_t *tec, uint8_t *rec, bool *bus_off)
     return true;
 }
 
+static FDCAN_HandleTypeDef *channel(uint8_t route)
+{
+    return route == 1u ? &hfdcan1 : &hfdcan2;
+}
+
+static bool testing(void)
+{
+    return bridge.node.state == B_READY || bridge.node.state == B_RUNNING;
+}
+
+/* Leave the results of the other connector behind, as a RESET command does. */
+static void activate(uint8_t route)
+{
+    BenchFrame reset = {.id = BENCH_CMD_ID, .len = BENCH_CMD_LEN};
+    port.abort_tx(port.io.ctx);
+    active = route;
+    port.io.ctx = channel(route);
+    bridge.node.route = route;
+    bridge.node.rate = port_rate[route - 1u];
+    bridge.node.bus_off = 0;
+    reset.data[0] = B_RESET;
+    reset.data[7] = 1;
+    bench_receive(&bridge.node, &reset, TIM2->CNT);
+}
+
+static bool is_scan(const BenchFrame *f)
+{
+    return f->id == BENCH_CMD_ID && f->len == BENCH_CMD_LEN && !f->brs &&
+           f->data[0] == B_SCAN && f->data[7] == 1u;
+}
+
+static int dual_send(void *ctx, const BenchFrame *frame)
+{
+    (void)ctx;
+    /* The panel names the connector in the route byte of SCAN. */
+    if (gateway && is_scan(frame) && !testing() && frame->data[6] != active &&
+        (frame->data[6] == 1u || frame->data[6] == 2u)) activate(frame->data[6]);
+    FDCAN_HandleTypeDef *h = channel(active);
+    if (frame->brs || frame->id == BENCH_CMD_ID) return fd_send(h, frame);
+    if (!linked) return 1;
+    /* Nobody acknowledges on an open connector. Drop the stale report. */
+    if (!data_pending && h->Instance->TXBRP) fd_abort(h);
+    (void)fd_send(h, frame);
+    return 1;
+}
+
+static bool dual_rate(void *ctx, uint8_t rate)
+{
+    (void)ctx;
+    if (!fd_rate(channel(active), rate)) return false;
+    port_rate[active - 1u] = rate;
+    return true;
+}
+
+static void dual_health(void)
+{
+    const uint32_t now = TIM2->CNT;
+    for (uint8_t route = 1; route <= 2u; ++route) {
+        FDCAN_HandleTypeDef *h = channel(route);
+        const bool off = (h->Instance->PSR & FDCAN_PSR_BO) != 0;
+        const bool lost = __HAL_FDCAN_GET_FLAG(h, FDCAN_FLAG_RX_FIFO0_MESSAGE_LOST) != 0;
+        if (route == active) {
+            uint8_t tec = 0, rec = 0;
+            bool bus_off;
+            const bool waiting = data_pending != 0;
+            const bool ok = fd_health(h, &tec, &rec, &bus_off);
+            const bool busy = testing() || waiting;
+            bench_health(&bridge.node, tec, rec, off && (busy || bridge.node.error == B_BUS_OFF));
+            if (busy && !ok && bridge.node.state != B_FAULT) {
+                bridge.node.state = B_FAULT;
+                bridge.node.error = lost || h->State != HAL_FDCAN_STATE_BUSY ? B_IO : B_TRANSMIT;
+                bridge.node.status_pending = true;
+            }
+            if ((busy && !ok) || off) fd_abort(h);
+        }
+        if (lost) __HAL_FDCAN_CLEAR_FLAG(h, FDCAN_FLAG_RX_FIFO0_MESSAGE_LOST);
+        if ((off || h->State != HAL_FDCAN_STATE_BUSY) && now - restarted[route - 1u] >= 1000000u) {
+            /* The controller rejoins after 129 idle sequences on the bus. */
+            restarted[route - 1u] = now;
+            if (h->State != HAL_FDCAN_STATE_BUSY || HAL_FDCAN_Stop(h) == HAL_OK) {
+                h->State = HAL_FDCAN_STATE_READY;
+                (void)HAL_FDCAN_Start(h);
+            }
+        }
+    }
+}
+
+static void dual_receive(void)
+{
+    for (uint8_t route = 1; route <= 2u; ++route) {
+        for (unsigned i = 0; i < 16u; ++i) {
+            BenchFrame frame;
+            if (fd_receive(channel(route), &frame) <= 0) break;
+            if (gateway) {
+                if (route == active) bridge_receive(&bridge, &frame, TIM2->CNT);
+                continue;
+            }
+            if (route != active) {
+                /* The gateway scans the connector the cable was moved to. */
+                if (!is_scan(&frame) || testing()) continue;
+                activate(route);
+            }
+            if (frame.id == BENCH_CMD_ID) linked = true;
+            bench_receive(&bridge.node, &frame, TIM2->CNT);
+        }
+    }
+}
+
+static bool open_dual(void)
+{
+    active = 1;
+    port_rate[0] = port_rate[1] = 2;
+    restarted[0] = restarted[1] = TIM2->CNT - 1000000u;
+    port.io.ctx = &hfdcan1;
+    port.io.send = fd_send;
+    port.io.set_rate = fd_rate;
+    port.abort_tx = fd_abort;
+    MODIFY_REG(GPIOD->OSPEEDR, GPIO_OSPEEDR_OSPEED1, GPIO_SPEED_FREQ_HIGH << GPIO_OSPEEDR_OSPEED1_Pos);
+    MODIFY_REG(GPIOB->OSPEEDR, GPIO_OSPEEDR_OSPEED13, GPIO_SPEED_FREQ_HIGH << GPIO_OSPEEDR_OSPEED13_Pos);
+    if (!fd_rate(&hfdcan1, 2) || !fd_rate(&hfdcan2, 2)) return false;
+    HAL_GPIO_WritePin(CAN1_STB_GPIO_Port, CAN1_STB_Pin, GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(CAN2_STB_GPIO_Port, CAN2_STB_Pin, GPIO_PIN_RESET);
+    return true;
+}
+
 static bool open_port(uint8_t route)
 {
+    if (dual) return open_dual();
     if (route <= 2u) {
         FDCAN_HandleTypeDef *h = (route == 1u) ? &hfdcan1 : &hfdcan2;
         port.io.ctx = h;
@@ -338,7 +472,7 @@ void bench_board_init(void)
 static void commission(void)
 {
     const BenchBoardConfig cfg = bench_board_config;
-    if (cfg.address > BENCH_MAX || cfg.route < 1 || cfg.route > 4 || cfg.gateway > 1 ||
+    if (cfg.address > BENCH_MAX || cfg.route > 4 || cfg.gateway > 1 ||
         (cfg.gateway && cfg.route > 2)) {
         bench_board_state = BOARD_BAD_CONFIG;
         return;
@@ -347,6 +481,7 @@ static void commission(void)
         bench_board_state = BOARD_CLOCK_ERROR;
         return;
     }
+    dual = cfg.route == 0;
     if ((cfg.gateway && !bench_uart_open()) || !open_port(cfg.route)) {
         bench_board_state = BOARD_PORT_ERROR;
         return;
@@ -354,10 +489,12 @@ static void commission(void)
 
     const uint32_t uid[3] = {HAL_GetUIDw0(), HAL_GetUIDw1(), HAL_GetUIDw2()};
     gateway = cfg.gateway != 0;
+    const uint8_t route = dual ? active : cfg.route;
+    const BenchIO io = dual ? (BenchIO){NULL, dual_send, dual_rate} : port.io;
     bool ok = gateway ?
-        bridge_init(&bridge, cfg.address, (const uint8_t *)uid, cfg.route, port.io,
+        bridge_init(&bridge, cfg.address, (const uint8_t *)uid, route, io,
                     serial_sink, NULL, TIM2->CNT) :
-        bench_init(&bridge.node, cfg.address, (const uint8_t *)uid, cfg.route, port.io, TIM2->CNT);
+        bench_init(&bridge.node, cfg.address, (const uint8_t *)uid, route, io, TIM2->CNT);
     if (!ok) standby();
     bench_board_state = ok ? BOARD_ACTIVE : BOARD_BAD_CONFIG;
 }
@@ -396,16 +533,20 @@ void bench_board_poll(void)
     }
     if (bench_board_state != BOARD_ACTIVE) return;
 
-    uint8_t tec, rec;
-    bool bus_off;
-    if (!port.health(port.io.ctx, &tec, &rec, &bus_off)) {
-        fault(false);
-        return;
-    }
-    bench_health(&bridge.node, tec, rec, bus_off);
-    if (bus_off) {
-        fault(true);
-        return;
+    if (dual) {
+        dual_health();
+    } else {
+        uint8_t tec, rec;
+        bool bus_off;
+        if (!port.health(port.io.ctx, &tec, &rec, &bus_off)) {
+            fault(false);
+            return;
+        }
+        bench_health(&bridge.node, tec, rec, bus_off);
+        if (bus_off) {
+            fault(true);
+            return;
+        }
     }
 
     uint8_t state = bridge.node.state;
@@ -414,7 +555,8 @@ void bench_board_poll(void)
         return;
     }
     /* Bound the batch even under load to keep the local scheduler moving. */
-    for (unsigned i = 0; i < 16; ++i) {
+    if (dual) dual_receive();
+    else for (unsigned i = 0; i < 16; ++i) {
         BenchFrame frame;
         int rx = port.receive(port.io.ctx, &frame);
         if (rx < 0) {

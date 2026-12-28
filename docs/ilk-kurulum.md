@@ -1,4 +1,4 @@
-# CAN FD Lab 3.1 • Kartlara yükleme ve PC bağlantısı
+# CAN FD Lab 3.2 • Kartlara yükleme ve PC bağlantısı
 
 Bu sürüm STM32H753VIT6, 20 MHz HSE kristali, LDO besleme ve dahili Flash’tan doğrudan açılış için hazırlandı. Sabit adresli dosyalar ARM GCC ile derlendi ve emülatörde çalıştırıldı. Gerçek kart ve 80 metrelik hat doğrulaması bekliyor.
 
@@ -8,12 +8,24 @@ Hattaki kartları N01’den N40’a kadar etiketle. Adresler kablodaki sıradan 
 
 | Hattın tamamında kullanılacak klasör | Alıcı-verici | Veri hızı |
 | --- | --- | --- |
+| FDCAN1-2 | İkisi sırayla, panelden seçilir | FDCAN1: 2, 5, 8 · FDCAN2: 2, 5 Mbit/s |
 | FDCAN1 | TCAN1472 | 2, 5, 8 Mbit/s |
 | FDCAN2 | TCAN3413 | 2, 5 Mbit/s |
 
 - N01 tek geçittir ve diğer kartlar gibi teste katılabilir. N02–N40 yalnızca CAN üzerinden komut alır. N01 için seçilen klasördeki `N01.hex`, N17 için `N17.hex` kullanılır. Her adres yalnızca bir karta yüklenir. Gerçek UID’yi yazılıma girmene gerek yok.
 - Profil başına 40 dosya vardır. Bütün kartlar aynı klasörden programlanmalı ve kartların fiziksel seçicileri ilgili FDCAN yönünde olmalı. FDCAN1 ve FDCAN2 arasında geçmek için kartlara diğer klasördeki aynı numaralı HEX yüklenir. Hız ve test parametrelerini panelden değiştirebilirsin.
 - ST-LINK üzerinden SWD ile ilgili Intel HEX dosyasını programla ve yazılan veriyi doğrula. Dosya adresi 0x08000000’dan başlar. Mevcut uygulamanın veya bu adresteki önyükleyicinin üzerine yazar. Gerekli yedeği programlamadan önce al. CubeMX’te yeniden kod üretmek gerekmez.
+
+## 1B. Tek yazılımla iki konnektörü sırayla test et (önerilen)
+
+Aynı kartlarda önce FDCAN1’i, sonra FDCAN2’yi denemek için bütün kartlara FDCAN1-2 klasöründeki kendi numarasının dosyasını bir kez yükle. Kartlar iki konnektörü de dinler, panel aynı anda birini kullanır.
+
+1. Karttaki iki seçiciyi de dahili FDCAN konumuna getir.
+2. Kabloyu bütün kartlarda FDCAN1 konnektörüne tak. Panelde FDCAN1 · TCAN1472 seç ve testi yap.
+3. Kabloyu bütün kartlarda FDCAN2 konnektörüne geçir. Kart beslemesi aynı kablodan geliyorsa enerjiyi önce kes.
+4. Panelde Donanım profili olarak FDCAN2 · TCAN3413 seç. Panel kartları bu konnektörde arar. Eksik kart varsa birkaç saniyede bir yeniden arar.
+
+Yeniden yükleme gerekmez. Kablo test sırasında çıkarsa o test başarısız sayılır. İki konnektörü aynı CAN hattına bağlama. FDCAN2’de 8 Mbit/s kapalıdır. Hattaki bütün kartlar FDCAN1-2 klasöründen programlanmalıdır, tek kanallı dosyalarla karıştırma.
 
 ## 2A. N01’i ST-LINK/V2 ile bağla (önerilen)
 

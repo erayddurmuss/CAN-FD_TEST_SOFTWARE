@@ -97,7 +97,11 @@ def exercise(page):
     expect(element('traceMode')).to_contain_text('Geçit mesajları')
     expect(page.locator('.trace th').nth(1)).to_have_text('Protokol ID')
     expect(element('route')).to_have_value('2')
-    expect(element('route')).to_be_disabled()
+    expect(element('route')).to_be_enabled()
+    # This gateway has single-channel firmware and stays on its connector.
+    element('route').select_option('1')
+    expect(element('route')).to_have_value('2')
+    expect(page.locator('#log')).to_contain_text('FDCAN1-2')
     expect(element('fast')).to_be_disabled()
     expect(element('start')).to_be_enabled()
     assert page.evaluate("writes[0][0]==='Q' && writes[1].startsWith('C01')")
@@ -149,20 +153,24 @@ def check_stlink(page):
       const enc=new TextEncoder();
       let session=0, upPut=0, take=0, traces=0, text='';
       const board=window.board={gateway:1,state:1,magic:0x4c444643,frozen:false};
-      const peer=new BenchSim(line=>{ if(!session) return;
-        for(const b of enc.encode(line)) mem[0x480+upPut++%16384]=b; put(20,upPut); },1);
-      peer.onFrame=f=>{ if(!session||f.dropped) return;
+      const reply=line=>{ if(!session) return;
+        for(const b of enc.encode(line)) mem[0x480+upPut++%16384]=b; put(20,upPut); };
+      let peer, route=0;
+      const plug=r=>{ route=r; peer=new BenchSim(reply,r); peer.onFrame=f=>{ if(!session||f.dropped) return;
         const at=0x4480+(traces++%512)*76; put(at,f.us); put(at+4,f.id);
         put(at+8,f.data.length|(f.brs?256:0)|(f.src===1||f.id===0x60?512:0));
-        mem.fill(0,at+12,at+76); mem.set(f.data,at+12); put(28,traces); };
+        mem.fill(0,at+12,at+76); mem.set(f.data,at+12); put(28,traces); }; };
+      plug(1);
       let seen=0;
       const service=()=>{
         put(0,board.magic); put(4,1); put(8,(board.gateway?1:5)|256|(board.gateway<<16));
         put(12,board.state); if(!board.frozen) put(32,get(32)+1);
         const open=get(64);
         if(open!==seen){ seen=open; session=open; upPut=take=traces=0; put(20,0); put(24,0); put(28,0); put(16,session); }
-        while(take<get(72)){ const b=mem[0x80+take++%1024]; if(b) text+=String.fromCharCode(b);
-          if(b===10){ peer.send(text); text=''; } }
+        while(session&&take<get(72)){ const b=mem[0x80+take++%1024]; if(b) text+=String.fromCharCode(b);
+          if(b===10){ const r=+text.slice(13,15);
+            if(text.startsWith('C01')&&r&&r!==route) plug(r);
+            peer.send(text); text=''; } }
         put(24,take);
       };
       setInterval(()=>{ if(!board.frozen) peer.step(10); service(); },10);
@@ -211,6 +219,17 @@ def check_stlink(page):
         row = page.locator('#traceRows tr').first
         expect(row).to_contain_text('N0' + src)
         expect(row).to_contain_text('N0' + dst)
+    # Dual-channel firmware follows the panel to the other connector and back.
+    for route, fast in [('2', False), ('1', True)]:
+        element('route').select_option(route)
+        expect(element('start')).to_be_disabled()
+        expect(element('online')).to_have_text('40 / 40 aktif')
+        expect(element('start')).to_be_enabled()
+        expect(element('route')).to_have_value(route)
+        (expect(element('fast')).to_be_enabled if fast else expect(element('fast')).to_be_disabled)()
+        element('start').click()
+        expect(element('phase')).to_have_text('Tamamlandı', timeout=9000)
+        expect(element('rx')).to_have_text('30')
     row.click()
     expect(element('modalBody')).to_contain_text('gerçek CAN hattında')
     element('close').click()

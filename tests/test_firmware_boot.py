@@ -16,7 +16,7 @@ from unicorn import Uc, UC_ARCH_ARM, UC_MODE_MCLASS, UC_MODE_THUMB, UC_HOOK_MEM_
 from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_SP, UC_CPU_ARM_CORTEX_M7
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from build_firmware import read_hex, FLASH, STACK
+from build_firmware import folder, read_hex, FLASH, STACK
 
 RCC, PWR, UART = 0x58024400, 0x58024800, 0x40004C00
 DTCM = 0x20000000
@@ -79,10 +79,11 @@ def boot(path, address, route):
     # The debugger mailbox tells the panel which board it is attached to.
     assert [read(0x38000000 + 4*i) for i in range(5)] == [
         0x4C444643, 1, address | route << 8 | int(address == 1) << 16, 1, 0]
-    can = 0x4000A000 + (route-1) * 0x400
-    assert read(can + 0x1C) == 0x1E007E1F
-    assert read(can + 0x0C) == 0x801E77
-    assert read(can + 0xA0) == 0x300000 + (route-1) * 0x1400
+    for r in [route] if route else [1, 2]:
+        can = 0x4000A000 + (r-1) * 0x400
+        assert read(can + 0x1C) == 0x1E007E1F
+        assert read(can + 0x0C) == 0x801E77
+        assert read(can + 0xA0) == 0x300000 + (r-1) * 0x1400
     loc = sym['_sidata'] - FLASH + sym['bench_board_config'] - sym['_sdata']
     image[loc:loc+3] = bytes(3)
     return SimpleNamespace(cpu=cpu, can=can, read=read, write=write, call=call,
@@ -95,13 +96,13 @@ def main():
     root = parser.parse_args().folder
     with (root / 'manifest.csv').open(encoding='ascii', newline='') as stream:
         entries = list(csv.DictReader(stream))
-    expected = {(r, i) for r in (1, 2) for i in range(1, 41)}
+    expected = {(r, i) for r in (0, 1, 2) for i in range(1, 41)}
     common = None
     for item in entries:
         route, address = int(item['route']), int(item['id'])
         expected.remove((route, address))
         assert int(item['gateway']) == int(address == 1)
-        assert item['file'] == f'FDCAN{route}/N{address:02d}.hex'
+        assert item['file'] == f'{folder(route)}/N{address:02d}.hex'
         path = root / item['file']
         assert hashlib.sha256(path.read_bytes()).hexdigest() == item['sha256']
         board = boot(path, address, route)
@@ -109,7 +110,7 @@ def main():
             common = board.code
         assert board.code == common, f'{path}: unexpected variation outside the 3 address/profile bytes'
     assert not expected
-    print('PASS all 80 Intel HEX reset vectors to first poll, FPU, RAM, profiles and gateway selection')
+    print('PASS all 120 Intel HEX reset vectors to first poll, FPU, RAM, profiles and gateway selection')
 
 
 if __name__ == '__main__':

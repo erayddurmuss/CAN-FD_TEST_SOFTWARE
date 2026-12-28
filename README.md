@@ -1,6 +1,8 @@
-# CAN FD Lab 3.1
+# CAN FD Lab 3.2
 
 STM32H753VIT6 kartları için Türkçe test paneli, ağ geçidi ve düğüm yazılımı. Simülasyon çevrimdışı çalışır. N01 üzerinde UART4, N02–N40 üzerinde FDCAN komut alıcısı çalışır. Tüm kartlar test kaynağı veya hedefi olabilir. Hazır sürüm [adres planına](docs/adresler.csv) göre iki ayrı klasörde 40’ar adet Intel HEX içerir. [Kartlara yükleme ve bağlantı](docs/ilk-kurulum.md) ile [yazılım doğrulama raporu](docs/dogrulama.md) ilk başvuru belgeleridir.
+
+**Tek yazılımla iki konnektör**  `FDCAN1-2` klasöründeki dosyalar iki konnektörü de dinler. Kabloyu taşıyıp kanalı panelden seç. [Adımlar](docs/ilk-kurulum.md).
 
 **ST-LINK bağlantısı**  Panel, N01’e programlama konnektöründeki ST-LINK/V2 üzerinden bağlanabilir ve gerçek CAN çerçevelerini gösterir. [Bağlantı adımları](docs/board.md#n01-geçidinin-st-link-bağlantısı).
 
