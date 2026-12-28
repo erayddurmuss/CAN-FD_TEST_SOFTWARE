@@ -24,7 +24,7 @@ python3 tools/build_firmware.py --output dist/firmware --elf
 python3 tools/build_firmware.py --route 2 --address 17 --output dist/tek-kart
 ```
 
-İlk komut her iki profil için 40’ar dosya üretir. İkinci komut yalnızca N17 için FDCAN2 örneğidir. `--elf` seçeneği emülasyonun kullandığı simge tablolarını ayrı ELF dosyalarında tutar. Bu araç kartlara bağlanmaz.
+İlk komut `FDCAN1`, `FDCAN2` ve iki konnektörü birden dinleyen `FDCAN1-2` için 40’ar dosya üretir. İkinci komut yalnızca N17 için FDCAN2 örneğidir. `--elf` seçeneği emülasyonun kullandığı simge tablolarını ayrı ELF dosyalarında tutar. Bu araç kartlara bağlanmaz.
 
 Derleme aracı IAR projesinden C kaynak listesini ve başlık yollarını okur. Cortex-M7 için donanımsal kayan nokta desteğini, ST'nin GCC açılış kodunu ve `tools/stm32h753vi.ld` betiğini kullanır. 2 MiB Flash ve 128 KiB DTCM düzeninde ana yığın için en az 8 KiB serbest alan bırakır. Sabit adresli derlemelerde `BENCH_USE_INVENTORY=0` uygulanır. Adres ve profil, sırasıyla `BENCH_FIXED_ADDRESS` ve `BENCH_FIXED_ROUTE` tanımlarından gelir. Derleme her dosyanın Intel HEX sağlama toplamlarını, başlangıç vektörlerini, SysTick ve UART4 kesme adreslerini ve Flash içindeki üç yapılandırma baytını kontrol eder.
 
@@ -36,9 +36,11 @@ Tüm dosyaları `--elf` ile üret. İki test için `unicorn==2.1.4` ve `pyelftoo
 python3 tests/test_firmware_boot.py dist/firmware
 python3 tests/test_firmware_link.py dist/firmware
 python3 tests/test_firmware_link.py dist/firmware --full
+python3 tests/test_stlink.py dist/firmware
+python3 tests/test_two_connectors.py dist/firmware
 ```
 
-İlk denetim 80 HEX dosyasının her birini emülatörde sıfırlama vektöründen ilk ağ döngüsüne kadar çalıştırır. Programı HEX dosyasından yükler. ELF yalnızca simge adreslerini sağlar. FPU, vektör tablosu, RAM başlangıcı, saat kaydı, adres, FDCAN profili ve UART4 seçimi kontrol edilir. Her kartta adres, profil ve ağ geçidi bayrakları dışındaki Flash içeriğinin aynı olduğu doğrulanır.
+İlk denetim 120 HEX dosyasının her birini emülatörde sıfırlama vektöründen ilk ağ döngüsüne kadar çalıştırır. Programı HEX dosyasından yükler. ELF yalnızca simge adreslerini sağlar. FPU, vektör tablosu, RAM başlangıcı, saat kaydı, adres, FDCAN profili ve UART4 seçimi kontrol edilir. Her kartta adres, profil ve ağ geçidi bayrakları dışındaki Flash içeriğinin aynı olduğu doğrulanır.
 
 İkinci denetim panelin `controller.js` kodunu iki ayrı emüle edilmiş N01 ve N02 kartıyla çalıştırır. PC komutları UART4 kesme işleyicisine bayt bayt verilir. İki işlemcinin FDCAN mesaj RAM alanları arasında çerçeveler aktarılır. Geçit sorgusu, tarama, özel HEX yükleme, oturum hazırlığı, başlatma, devam, durdurma ve sayaçlar sınanır. Her desteklenen hızda iki yön ayrı ayrı denenir. Her oturumda üç adet 64 baytlık paketin sıra numarası ve içeriği denetlenir.
 

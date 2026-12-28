@@ -19,6 +19,11 @@ def project():
     return read_project(ewp, BOARD)
 
 
+def folder(route):
+    """Route 0 listens on both connectors, the panel selects one."""
+    return f'FDCAN{route}' if route else 'FDCAN1-2'
+
+
 def verify(path, symbols, address, route):
     data = read_hex(path)
     sp, = struct.unpack_from('<I', data)
@@ -61,7 +66,7 @@ def build(args, work):
     products.mkdir()
     variants = [(r, i) for r in args.route for i in args.address]
     for route in args.route:
-        (products / f'FDCAN{route}').mkdir()
+        (products / folder(route)).mkdir()
     if len({s.stem for s in sources}) != len(sources):
         raise ValueError('Object name collision in project source list')
     with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
@@ -72,7 +77,7 @@ def build(args, work):
 
         def image(variant):
             route, address = variant
-            path = products / f'FDCAN{route}/N{address:02d}.hex'
+            path = products / folder(route) / f'N{address:02d}.hex'
             stem = f'board_{route}_{address:02d}'
             elf = path.with_suffix('.elf') if args.elf else work / (stem + '.elf')
             board = compile_one(BOARD, work / (stem + '.o'),
@@ -98,12 +103,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cc', default='arm-none-eabi-gcc')
     parser.add_argument('--address', type=int, choices=range(1, 41), metavar='1..40')
-    parser.add_argument('--route', type=int, choices=(1, 2))
+    parser.add_argument('--route', type=int, choices=(0, 1, 2), help='0 = both connectors')
     parser.add_argument('--elf', action='store_true', help='keep ELF files alongside HEX for emulation')
     parser.add_argument('--output', type=Path, default=ROOT / 'dist' / 'firmware')
     args = parser.parse_args()
     args.address = [args.address] if args.address else range(1, 41)
-    args.route = [args.route] if args.route else (1, 2)
+    args.route = (0, 1, 2) if args.route is None else [args.route]
     args.output = args.output.resolve()
     if args.output.exists() and (not args.output.is_dir() or any(args.output.iterdir())):
         parser.error('Use a new output directory to avoid mixing firmware versions.')

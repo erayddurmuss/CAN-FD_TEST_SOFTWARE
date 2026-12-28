@@ -97,7 +97,11 @@ def exercise(page):
     expect(element('traceMode')).to_contain_text('Geçit mesajları')
     expect(page.locator('.trace th').nth(1)).to_have_text('Protokol ID')
     expect(element('route')).to_have_value('2')
-    expect(element('route')).to_be_disabled()
+    expect(element('route')).to_be_enabled()
+    # This gateway has single-channel firmware and stays on its connector.
+    element('route').select_option('1')
+    expect(element('route')).to_have_value('2')
+    expect(page.locator('#log')).to_contain_text('FDCAN1-2')
     expect(element('fast')).to_be_disabled()
     expect(element('start')).to_be_enabled()
     assert page.evaluate("writes[0][0]==='Q' && writes[1].startsWith('C01')")
@@ -135,6 +139,118 @@ def exercise(page):
     expect(element('start')).to_be_disabled()
     assert not log, log
     print('PASS bundled panel: selection, reports, recovery, stop, loss, viewports, simulated serial disconnect')
+
+
+def check_stlink(page):
+    # A strict probe model in front of a mailbox served by the C network.
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    element = lambda name: page.locator('#' + name)
+    page.add_script_tag(path=ROOT / 'tests/fake_stlink.js')
+    page.evaluate('''() => {
+      const mem=new Uint8Array(65536), v=new DataView(mem.buffer);
+      const get=(a)=>v.getUint32(a,true), put=(a,x)=>v.setUint32(a,x>>>0,true);
+      const enc=new TextEncoder();
+      let session=0, upPut=0, take=0, traces=0, text='';
+      const board=window.board={gateway:1,state:1,magic:0x4c444643,frozen:false};
+      const reply=line=>{ if(!session) return;
+        for(const b of enc.encode(line)) mem[0x480+upPut++%16384]=b; put(20,upPut); };
+      let peer, route=0;
+      const plug=r=>{ route=r; peer=new BenchSim(reply,r); peer.onFrame=f=>{ if(!session||f.dropped) return;
+        const at=0x4480+(traces++%512)*76; put(at,f.us); put(at+4,f.id);
+        put(at+8,f.data.length|(f.brs?256:0)|(f.src===1||f.id===0x60?512:0));
+        mem.fill(0,at+12,at+76); mem.set(f.data,at+12); put(28,traces); }; };
+      plug(1);
+      let seen=0;
+      const service=()=>{
+        put(0,board.magic); put(4,1); put(8,(board.gateway?1:5)|256|(board.gateway<<16));
+        put(12,board.state); if(!board.frozen) put(32,get(32)+1);
+        const open=get(64);
+        if(open!==seen){ seen=open; session=open; upPut=take=traces=0; put(20,0); put(24,0); put(28,0); put(16,session); }
+        while(session&&take<get(72)){ const b=mem[0x80+take++%1024]; if(b) text+=String.fromCharCode(b);
+          if(b===10){ const r=+text.slice(13,15);
+            if(text.startsWith('C01')&&r&&r!==route) plug(r);
+            peer.send(text); text=''; } }
+        put(24,take);
+      };
+      setInterval(()=>{ if(!board.frozen) peer.step(10); service(); },10);
+      board.usb=()=>board.device=new FakeStlink({reachable:()=>!board.off, waitEvery:11,
+        read:async(a,n)=>{service(); return mem.slice(a-0x38000000,a-0x38000000+n);},
+        write:async(a,b)=>{mem.set(b,a-0x38000000);}});
+      Object.defineProperty(navigator,'usb',{value:{requestDevice:async({filters})=>{
+        if(!filters.some(f=>f.vendorId===0x483&&f.productId===0x3748)) throw Error('filter');
+        if(board.busy) throw new DOMException('Access denied.','SecurityError');
+        return board.usb(); }}});
+    }''')
+
+    def refused(change, text, undo):
+        page.evaluate(change)
+        element('swd').click()
+        expect(element('modalBody')).to_contain_text(text, timeout=8000)
+        element('close').click()
+        page.evaluate(undo)
+
+    refused('board.off=true', 'SWD ile ulaşılamadı', 'board.off=false')
+    refused('board.busy=true', 'STM32CubeProgrammer', 'board.busy=false')
+    refused('board.gateway=0', 'N05 kartına bağlı', 'board.gateway=1')
+    refused('board.magic=0', 'Güncel N01.hex', 'board.magic=0x4c444643')
+    refused('board.state=5', 'Bus-Off', 'board.state=1')
+    refused('board.frozen=true', 'işlemcisi çalışmıyor', 'board.frozen=false')
+    # Failed attempts leave the simulation usable.
+    expect(element('lab')).to_contain_text('Simülasyon')
+    element('swd').click()
+    expect(element('footerMode')).to_contain_text('ST-LINK · N01 · V2J37 · SWD')
+    expect(element('online')).to_have_text('40 / 40 aktif')
+    expect(element('swd')).to_be_hidden()
+    expect(page.locator('.trace th').nth(1)).to_have_text('CAN ID [hex]')
+    expect(element('traceMode')).to_contain_text('Gerçek CAN hattı')
+    for src, dst, rate in [('1', '3', '2'), ('3', '5', '8')]:
+        element('src').select_option(src)
+        element('dst').select_option(dst)
+        page.locator(f'[name="rate"][value="{rate}"]').click(force=True)
+        element('count').fill('30')
+        element('interval').fill('2000')
+        element('start').click()
+        expect(element('phase')).to_have_text('Tamamlandı', timeout=9000)
+        expect(element('rx')).to_have_text('30')
+        expect(element('loss')).to_have_text('0')
+        element('filter').select_option('data')
+        expect(element('traceCount')).to_have_text('1–30 / 30')
+        row = page.locator('#traceRows tr').first
+        expect(row).to_contain_text('N0' + src)
+        expect(row).to_contain_text('N0' + dst)
+    # Dual-channel firmware follows the panel to the other connector and back.
+    for route, fast in [('2', False), ('1', True)]:
+        element('route').select_option(route)
+        expect(element('start')).to_be_disabled()
+        expect(element('online')).to_have_text('40 / 40 aktif')
+        expect(element('start')).to_be_enabled()
+        expect(element('route')).to_have_value(route)
+        (expect(element('fast')).to_be_enabled if fast else expect(element('fast')).to_be_disabled)()
+        element('start').click()
+        expect(element('phase')).to_have_text('Tamamlandı', timeout=9000)
+        expect(element('rx')).to_have_text('30')
+    row.click()
+    expect(element('modalBody')).to_contain_text('gerçek CAN hattında')
+    element('close').click()
+    element('past').click()
+    expect(page.locator('#historyRows tr').first).to_contain_text('ST-LINK')
+    element('home').click()
+    element('port').click()
+    expect(element('footerMode')).to_contain_text('Seri port kapalı')
+    element('swd').click()
+    expect(element('online')).to_have_text('40 / 40 aktif')
+    element('count').fill('5000')
+    element('start').click()
+    expect(element('phase')).to_have_text('Çalışıyor')
+    page.evaluate('board.device.unplug()')
+    expect(element('phase')).to_have_text('Doğrulanamadı')
+    expect(element('start')).to_be_disabled()
+    element('swd').click()
+    expect(element('footerMode')).to_contain_text('ST-LINK · N01')
+    assert page.evaluate('FakeStlink.violation') is None, page.evaluate('FakeStlink.violation')
+    assert not errors, errors
+    print('PASS ST-LINK: refusals explained, live bus trace, 2 and 8 Mbit/s runs, unplug and reconnect')
 
 
 def check_unverified_port(page):
@@ -270,6 +386,15 @@ if __name__ == '__main__':
             invalid = browser.new_page()
             invalid.goto(page.url)
             check_unverified_port(invalid)
+            probe = browser.new_page()
+            probe.set_default_timeout(6000)
+            probe.goto(page.url)
+            check_stlink(probe)
+            # The released panel is opened from disk. WebUSB must exist there.
+            local = browser.new_page()
+            local.goto(app.as_uri())
+            assert local.evaluate('isSecureContext && navigator.usb.getDevices().then(d => d.length === 0)')
+            print('PASS WebUSB is available to the panel opened as a local file')
         finally:
             browser.close()
             server.shutdown()

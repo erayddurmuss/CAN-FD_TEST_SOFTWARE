@@ -19,6 +19,7 @@ FDCAN1, CAN_RAM = 0x4000A000, 0x4000AC00
 UART4, GPIOC = 0x40004C00, 0x58020800
 UART_READY = 0x600000  # TEACK & REACK
 STACK_TOP = 0x20020000
+SWD, TRACE = 0x38000000, 0x38004480
 
 
 class BoardTests(unittest.TestCase):
@@ -28,7 +29,7 @@ class BoardTests(unittest.TestCase):
         cpu = self.cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
         cpu.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M7)
         for base, size in [(0x08000000, 0x40000), (0x20000000, 0x20000), (0x1FF1E000, 0x2000),
-                           (0x40000000, 0x200000), (0x52000000, 0x100000),
+                           (0x38000000, 0x10000), (0x40000000, 0x200000), (0x52000000, 0x100000),
                            (0x58000000, 0x100000), (0xE0000000, 0x200000), (0x5C000000, 0x100000)]:
             cpu.mem_map(base, size)
         with self.elf.open("rb") as f:
@@ -195,9 +196,30 @@ class BoardTests(unittest.TestCase):
         self.step(1000)
         self.assertTrue(self.serial_tx().startswith(b"S0101000202"))
 
-    def test_gateway_uart_rx_fault(self):
+    def identify_uart(self):
+        self.serial_tx()
+        self.serial_rx(self.line(b"QDEADBEEF"))
+        self.step(5)
+        self.assertTrue(self.serial_tx().startswith(b"GDEADBEEF"))
+
+    def test_unused_uart_noise_is_ignored(self):
+        # PC10/PC11 can float when only the ST-LINK is connected.
         self.configure(gateway=True)
         self.serial_tx()
+        for now in range(1, 6):
+            self.serial_rx(b"C0101")
+            self.write(UART4 + 0x1C, UART_READY | 0x2E)
+            self.call("UART4_IRQHandler")
+            self.write(UART4 + 0x1C, UART_READY)
+            self.step(now)
+            self.assertEqual(self.state(), 1)
+            self.assertEqual(self.read(self.sym["bench_uart_error"]), 0)
+            self.assertEqual(self.read(UART4) & 0x20, 0x20)
+        self.identify_uart()
+
+    def test_gateway_uart_rx_fault(self):
+        self.configure(gateway=True)
+        self.identify_uart()
         self.serial_rx(self.line(b"Q00000001")[:6])
         self.write(UART4 + 0x1C, UART_READY | 0x2E)  # FE, NE, ORE, RXNE
         self.call("UART4_IRQHandler")
@@ -209,6 +231,7 @@ class BoardTests(unittest.TestCase):
 
     def test_gateway_uart_rx_full(self):
         self.configure(gateway=True)
+        self.identify_uart()
         self.serial_rx(b"A" * 1025)
         self.step(1000)
         self.assertEqual(self.read(self.sym["bench_uart_error"]), 0x10)
@@ -217,6 +240,7 @@ class BoardTests(unittest.TestCase):
 
     def test_gateway_uart_tx_full(self):
         self.configure(gateway=True)
+        self.identify_uart()
         # Hold TX busy. One complete status report every 500 ms.
         for tick in range(1, 90):
             self.step(tick * 500000)
@@ -237,6 +261,105 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(self.state(), 4)
         self.assertEqual(self.read(self.sym["bench_uart_error"]), 0x40)
         self.assertEqual(self.read(UART4), 0)
+
+    # Debugger mailbox. Offsets match panel/stlink.js.
+    def swd_open(self, session=0x1234):
+        for offset in (0x40, 0x44, 0x48):
+            self.write(SWD + offset, 0)
+        self.step(1)
+        self.assertEqual(self.read(SWD + 16), 0)
+        self.write(SWD + 0x40, session)
+        self.step(2)
+        self.assertEqual(self.read(SWD + 16), session)
+
+    def swd_send(self, line):
+        line += bytes(-len(line) % 4)
+        put = self.read(SWD + 0x48)
+        for i, byte in enumerate(line):
+            self.cpu.mem_write(SWD + 0x80 + (put + i) % 1024, bytes([byte]))
+        self.write(SWD + 0x48, put + len(line))
+
+    def swd_lines(self):
+        take, put = self.read(SWD + 0x44), self.read(SWD + 20)
+        data = bytes(self.cpu.mem_read(SWD + 0x480 + i % 16384, 1)[0] for i in range(take, put))
+        self.write(SWD + 0x44, put)
+        return data
+
+    def test_swd_peer_has_no_session(self):
+        self.configure()
+        self.write(SWD + 0x40, 7)
+        self.step(2)
+        self.assertEqual(self.read(SWD + 16), 0)
+        self.assertEqual(self.read(SWD + 8), 2 | 1 << 8)
+
+    def test_swd_query_forward_and_trace(self):
+        self.configure(route=2, gateway=True)
+        self.swd_open()
+        # UART4 and both shared pins are released.
+        self.assertEqual(self.read(UART4), 0)
+        self.assertEqual(self.read(GPIOC) & (0xF << 20), 0xF << 20)
+        self.swd_send(self.line(b"QDEADBEEF"))
+        self.step(3)
+        self.assertEqual(self.swd_lines(), self.line(b"GDEADBEEF01020178563412" + b"0" * 16))
+        self.assertEqual(self.read(SWD + 28), 0)
+        self.write(self.can + 0xD8, 1)
+        prepare = struct.pack("<8BIII", 2, 2, 1, 2, 64, 1, 2, 1, 42, 2, 500)
+        self.swd_send(self.line(b"C" + prepare.hex().upper().encode()))
+        self.step(40)
+        self.assertEqual(self.cpu.mem_read(self.tx + 8, 20), prepare)
+        self.assertEqual(self.read(SWD + 28), 1)
+        self.assertEqual(self.read(TRACE + 4), 0x60)
+        self.assertEqual(self.read(TRACE + 8), 20 | 1 << 9)
+        self.assertEqual(self.cpu.mem_read(TRACE + 12, 64), prepare + bytes(44))
+        self.step(1000)
+        self.assertTrue(self.swd_lines().startswith(b"S0101000202"))
+        # A test frame between two other boards is still visible to N01.
+        self.write(self.can + 0xA4, 1)
+        self.write(self.rx, 0x50000000 | 42 << 20)
+        self.write(self.rx + 4, 0x003F0000)
+        self.cpu.mem_write(self.rx + 8, bytes(range(64)))
+        self.step(2000)
+        self.assertEqual(self.read(SWD + 28), 2)
+        self.assertEqual([self.read(TRACE + 76 + 4 * i) for i in range(3)],
+                         [2000, 0x10000000 | 42 << 20, 64 | 1 << 8])
+        self.assertEqual(self.cpu.mem_read(TRACE + 76 + 12, 64), bytes(range(64)))
+
+    def test_swd_stalled_host_closes_without_fault(self):
+        self.configure(gateway=True)
+        self.swd_open()
+        for tick in range(1, 170):
+            self.step(tick * 500000)
+        self.assertEqual(self.read(SWD + 16), 0)
+        self.assertEqual(self.state(), 1)
+        self.swd_open(99)
+        self.swd_send(self.line(b"QDEADBEEF"))
+        self.step(85000003)
+        self.assertIn(b"GDEADBEEF", self.swd_lines())
+
+    def test_swd_bad_positions(self):
+        self.configure(gateway=True)
+        self.swd_open()
+        self.write(SWD + 0x48, 5000)
+        self.step(3)
+        self.assertEqual(self.read(SWD + 16), 0)
+        self.assertEqual(self.state(), 1)
+
+    def test_swd_ring_wrap(self):
+        self.configure(gateway=True)
+        self.swd_open()
+        for i in range(500):
+            self.swd_send(self.line(b"Q%08X" % i))
+            self.step(10 + i)
+            self.assertEqual(self.swd_lines()[:9], b"G%08X" % i)
+        self.assertGreater(self.read(SWD + 20), 16384)
+
+    def test_swd_reports_board_fault(self):
+        self.configure(gateway=True)
+        self.swd_open()
+        self.write(self.can + 0x44, 128)
+        self.step(3)
+        self.step(4)
+        self.assertEqual(self.read(SWD + 12) & 0xFF, 5)
 
     def test_switch_and_transfer(self):
         self.configure()

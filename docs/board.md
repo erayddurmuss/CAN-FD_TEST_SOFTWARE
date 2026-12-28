@@ -2,7 +2,28 @@
 
 Kartın saatleri ve CAN sürücüsü `Core/Src/bench_board.c`, geçidin seri sürücüsü `Core/Src/bench_uart.c` içindedir. Tekrar kod üretildiğinde IAR projesinde `bench.c`, `bench_bridge.c`, `bench_board.c` ve `bench_uart.c` dosyalarının bulunduğunu kontrol et. Saat ağacı değiştirilirse `setup_clock()` önkoşullarını da gözden geçir.
 
-## N01 geçidinin PC bağlantısı
+## N01 geçidinin ST-LINK bağlantısı
+
+ST-LINK/V2, N01’in programlama konnektöründen panele bağlanabilir. UART4 ve SPI pinleri gerekmez.
+
+| Programlama konnektörü | ST-LINK/V2 |
+| --- | --- |
+| 2 · SWCLK | SWCLK |
+| 4 · SWDIO | SWDIO |
+| 5 · NRST | NRST (bağlantı için şart değil) |
+| GND | GND |
+| Güç ucu | Yalnızca VTref/VAPP ölçüm girişi. Kart kendi beslemesiyle çalışırken klon ST-LINK’in 3,3 V veya 5 V çıkışını bağlama. |
+
+1. ST-LINK ile N01’e bu sürümün N01.hex dosyasını yükle. Eski N01 yazılımı bu bağlantıyı desteklemez.
+2. STM32CubeProgrammer, CubeIDE ve IAR’ı kapat. ST-LINK’i aynı anda tek program kullanabilir. Windows’ta ST’nin ST-LINK USB sürücüsü kurulu olmalı.
+3. CAN-FD-Lab-v3.html dosyasını masaüstü Chrome veya Edge’de aç, ST-LINK ile bağlan düğmesine bas ve listeden ST-LINK’i seç.
+4. Test boyunca ST-LINK’i N01’de takılı bırak ve sekmeyi ön planda tut.
+
+Mesaj izleme tablosu bu bağlantıda N01’in hatta gördüğü gerçek CAN çerçevelerini gösterir. Hedefe ulaşma kanıtı Alınan RX sayacıdır. Hedef kart her paketin sırasını ve tüm baytlarını denetler. TX ile RX eşit ve kayıp 0 ise paketlerin tamamı doğru ulaşmıştır. Çok yoğun trafikte tablo bazı kayıtları atlayabilir ve sayısını gösterir. Sayaçlar bundan etkilenmez.
+
+ST-LINK bağlandığında N01, UART4’ü kapatır ve PC10/PC11 pinlerini bırakır. UART4’e dönmek için N01’i yeniden başlat.
+
+## N01 geçidinin UART4 bağlantısı
 
 **PC10 ve PC11, kartta SPI3 ile ortaktır.** N01 geçidinin yazılımı bu iki ucu UART4 olarak kullanır. USB–UART adaptörünü bağlamadan önce SPI3 yolundaki MCP2518FD’yi ayır veya yonga seçiminin donanımda sürekli pasif olduğunu ve MISO çıkışının yüksek empedansta kaldığını doğrula. Aynı hattı iki çıkışın sürmesi donanıma zarar verebilir. PA15, CubeMX’te NSS girişidir. Yazılım bu ucu sürmez. Yalnızca SPI saatini kapatmak MCP2518FD’nin MISO çıkışını garanti altına almaz.
 
@@ -18,7 +39,7 @@ CubeMX SPI3 pin tanımları projede saklıdır. Dahili FDCAN sürümlerinde SPI1
 
 - Seri ayarı **115200 bit/s, 8N1**, akış kontrolü kapalı. UART4 için 100 MHz APB1 ve BRR=868 kullanılır. Panelin ilk kimlik sorgusuna geçit doğrudan yanıt verir. Bu işlem PC bağlantısını kontrol eder. CAN iletişiminin ayrıca doğrulanması gerekir.
 - 40 kartın normal durum trafiği yaklaşık 8.320 bayt/s tutar. 8N1 kapasitesi yön başına 11.520 bayt/s’dir. UART4 kesmesi baytları 1.024 baytlık RX ve 8.192 baytlık TX kuyruklarıyla taşır. Ana döngü her geçişte en fazla bir komut işler. Tamponda eksik durum satırı gönderilmez. Son hata için 128 bayt ayrılır.
-- `bench_uart_error` ilk hatayı donanım sıfırlamasına kadar tutar. Alt dört bit UART’ın PE, FE, NE ve ORE bayraklarıdır. 0x10 RX taşması, 0x20 TX taşması ve 0x40 açılış zaman aşımıdır. Hata halinde geçit CAN çıkışını beklemeye alır ve yeni komut işlemez. Hâlâ gönderim yapabiliyorsa hata durumunu PC’ye iletir. Diğer kartlarda devam komutu kesildiğinde 2,5 saniyelik koruma devreye girer.
+- Panel UART4 üzerinden ilk kez sorgu gönderene kadar boş hattaki gürültü yok sayılır. Bundan sonra `bench_uart_error` ilk hatayı donanım sıfırlamasına kadar tutar. Alt dört bit UART’ın PE, FE, NE ve ORE bayraklarıdır. 0x10 RX taşması, 0x20 TX taşması ve 0x40 açılış zaman aşımıdır. Hata halinde geçit CAN çıkışını beklemeye alır ve yeni komut işlemez. Hâlâ gönderim yapabiliyorsa hata durumunu PC’ye iletir. Diğer kartlarda devam komutu kesildiğinde 2,5 saniyelik koruma devreye girer.
 
 ## İlk devreye alma
 
@@ -72,6 +93,8 @@ Komut ve durum çerçeveleri CAN FD biçiminde, BRS kapalı gönderilir. Test ve
 `tests/board_emulation.py` Cortex-M7 için derlenmiş denetim ELF’ini Unicorn altında çalıştırır. Test, saat hazır bayraklarını, UART4 ve FDCAN kayıtlarını bellekte taklit eder. Fiziksel veri yolu, ACK üreten bir alıcı, kesin zamanlama veya IAR’ın kod üretimi bu testin kapsamı dışındadır.
 
 Bulut ortamında envanter eklenmemiş temiz denetim derlemesini kullan. Python ortamında `unicorn==2.1.4` ve `pyelftools==0.32` gerekir. Proje kökünde şu komutları çalıştır. İkinci komutta ilk komutun bildirdiği ELF yolunu kullan.
+
+ST-LINK sürücüsü, sabit adresli HEX dosyalarına karşı `python3 tests/test_stlink.py dist/firmware` ile sınanır.
 
 ```sh
 python3 /workspace/.stm32/check-h753.py
