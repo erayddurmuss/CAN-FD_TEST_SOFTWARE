@@ -2,6 +2,8 @@
 
 İki kartta aynı kanal ve hız klasörünü kullan. **RX** gelen çerçeveleri denetler. **TX** çalışmaya başladıktan bir periyot sonra ilk çerçeveyi gönderir ve güç verildiği sürece teste devam eder. Arayüz, adres atama, UART ve PC komutu gerekmez. SPI1, SPI3 ve MCP2518FD kullanılmaz.
 
+**Bütün kartlar farklı numarayla veri bassın istiyorsan** [40-kart](40-kart) klasörünü kullan. Aşağıdaki sürümde bir kart gönderir, diğerleri dinler.
+
 ## Hıza göre kaynak kodları
 
 | Veri hızı | Gönderici | Alıcı | IAR çalışma alanı | Kanal |
