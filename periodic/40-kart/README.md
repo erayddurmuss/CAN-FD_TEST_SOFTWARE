@@ -9,21 +9,21 @@ Arayüz gerekmez. Her kart açılır açılmaz **FDCAN1 ve FDCAN2'den aynı anda
 | Paket | 64 bayt: ilk 4 bayt sıra numarası, kalan 60 bayt `0x55` |
 | Nominal faz | 500 kbit/s, örnekleme noktası %80 |
 
-| Klasör | Veri fazı | 1 bit | İlk örnekleme noktası | İlk TDC offset | 40 kartla hat doluluğu |
+| Paket | Veri fazı | 1 bit | İlk örnekleme noktası | İlk TDC offset | 40 kartla hat doluluğu |
 | --- | --- | --- | --- | --- | --- |
-| `2mbps` | 2 Mbit/s | 500 ns | %80 | 30 = 375 ns | Yaklaşık %68 |
-| `5mbps` | 5 Mbit/s | 200 ns | %75 | 11 = 137,5 ns | Yaklaşık %34 |
-| `8mbps` | 8 Mbit/s | 125 ns | %80 | 7 = 87,5 ns | Yaklaşık %26 |
+| `40-kart` (bu klasör) | 2 Mbit/s | 500 ns | %80 | 30 = 375 ns | Yaklaşık %68 |
+| [`40-kart-5mbps`](../40-kart-5mbps) | 5 Mbit/s | 200 ns | %75 | 11 = 137,5 ns | Yaklaşık %34 |
+| [`40-kart-8mbps`](../40-kart-8mbps) | 8 Mbit/s | 125 ns | %80 | 7 = 87,5 ns | Yaklaşık %26 |
 
-**Hattaki bütün kartlarda aynı hızın dosyası olmalı.** Farklı hızdaki kartlar birbirinin paketini bozar.
+Üç klasördeki betikler aynıdır, yalnızca HEX dosyaları farklıdır. **Hattaki bütün kartlarda aynı hızın dosyası olmalı.** Farklı hızdaki kartlar birbirinin paketini bozar.
 
 ## Yükleme
 
 ```sh
-bash yukle.sh 5
+bash yukle.sh
 ```
 
-Sondaki sayı hızdır: 2, 5 veya 8. Betik N01'den başlar. ST-LINK'i karta tak, Enter'a bas, **TAMAM** yazınca sıradaki karta geç. Başka bir kart için numarasını yaz. Aynı numarayı iki karta yükleme.
+İstediğin hızın klasöründe çalıştır. Betik N01'den başlar. ST-LINK'i karta tak, Enter'a bas, **TAMAM** yazınca sıradaki karta geç. Başka bir kart için numarasını yaz. Aynı numarayı iki karta yükleme.
 
 ## İzleme
 
@@ -71,8 +71,8 @@ bash veri.sh 2
 ## Derleme ve doğrulama
 
 ```sh
-python3 tools/build_nodes.py --output dist/40-kart --elf
+python3 tools/build_nodes.py --output dist/40-kart --elf --export
 python3 tests/test_periodic_nodes.py dist/40-kart
 ```
 
-Test, her hızda 40 HEX dosyasını iki ortak hatta birlikte çalıştırır, ayarı çalışırken değiştirir ve betikleri dener. Kabloyu, sinyal kalitesini ve gerçek kartı sınamaz.
+`--export` üç klasörü yeniler ve zip dosyalarını hazırlar. 5 ve 8 Mbit/s klasörlerindeki betikleri elle değiştirme, buradakiler kopyalanır. Test, her hızda 40 HEX dosyasını iki ortak hatta birlikte çalıştırır, ayarı çalışırken değiştirir ve betikleri dener. Kabloyu, sinyal kalitesini ve gerçek kartı sınamaz.

@@ -10,6 +10,7 @@ read by the scripts through a stand-in for STM32_Programmer_CLI.
 import argparse
 import os
 from pathlib import Path
+from shutil import copytree
 import struct
 import subprocess
 import sys
@@ -22,6 +23,7 @@ from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_SP, UC_CPU_ARM_CORTEX_M7
 
 from test_periodic_firmware import Board, CAN, FLASH, GPIOA, GPIOB, GPIOD, PWR, RAM, RCC, STACK, TIMER
 from h753_project import ROOT, read_hex
+from build_nodes import FOLDERS, SCRIPTS as ALL_SCRIPTS
 
 BOX, SCRIPTS = 0x38000000, ROOT / 'periodic/40-kart'
 FRAME_US = {2: 340, 5: 195, 8: 150}  # 64 bytes
@@ -477,27 +479,32 @@ def a_frame(identifier, counter):
     return struct.pack('<III', identifier << 18, 0x3F << 16, counter) + b'\x55' * 60
 
 
-def loader():
-    """yukle.sh against a stand-in that fails once."""
-    with TemporaryDirectory() as tmp:
-        tmp = Path(tmp)
-        cli = tmp / 'STM32_Programmer_CLI'
-        cli.write_text(f'#!/bin/bash\necho "$*" >>{tmp}/log\n[ "$5" = -v ] && [ -f "$4" ] || exit 9\n'
-                       f'if [ "$4" = 5mbps/N08.hex ] && [ ! -e {tmp}/once ]; then touch {tmp}/once; '
-                       'echo "Error: No STM32 target found!"; exit 1; fi\necho "Download verified successfully"\n')
-        cli.chmod(0o755)
-        for mbps in (2, 5, 8):
-            (tmp / f'{mbps}mbps').mkdir()
-            for n in range(1, 41):
-                (tmp / f'{mbps}mbps/N{n:02}.hex').touch()
-        (tmp / 'yukle.sh').write_text((SCRIPTS / 'yukle.sh').read_text().replace('find / ', f'find {tmp} '))
-        done = subprocess.run(['bash', tmp / 'yukle.sh'], input='\n3\n5\n\n\n08\n\n\n41\nx\n40\n', cwd='/',
-                              capture_output=True, text=True, timeout=30)
-        used = [line.split()[3] for line in (tmp / 'log').read_text().splitlines()]
-        assert used == [f'5mbps/N{n:02}.hex' for n in (1, 2, 8, 8, 9, 40)], used
-        assert done.returncode == 0 and not done.stderr.strip(), done.stderr
-        assert done.stdout.count('TAMAM') == 5 and 'OLMADI: N08' in done.stdout and '40 kart bitti' in done.stdout
-    print('PASS yukle.sh: rate, order, chosen number, retry after a failure')
+def loader(images):
+    """The folder of each rate is complete, and its yukle.sh loads its own images."""
+    for mbps, name in FOLDERS.items():
+        folder = ROOT / 'periodic' / name
+        for script in ALL_SCRIPTS:
+            assert (folder / script).read_bytes() == (SCRIPTS / script).read_bytes(), folder / script
+        for n in range(1, 41):
+            assert (folder / f'N{n:02}.hex').read_bytes() == (images / f'{mbps}mbps/N{n:02}.hex').read_bytes(), (name, n)
+        with TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            copytree(folder, tmp / name)
+            cli = tmp / 'STM32_Programmer_CLI'
+            cli.write_text(f'#!/bin/bash\necho "$PWD $*" >>{tmp}/log\n[ "$5" = -v ] && [ -f "$4" ] || exit 9\n'
+                           f'if [ "$4" = N08.hex ] && [ ! -e {tmp}/once ]; then touch {tmp}/once; '
+                           'echo "Error: No STM32 target found!"; exit 1; fi\necho "Download verified successfully"\n')
+            cli.chmod(0o755)
+            script = tmp / name / 'yukle.sh'
+            script.write_text(script.read_text().replace('find / ', f'find {tmp} '))
+            done = subprocess.run(['bash', script], input='\n\n08\n\n\n41\nx\n40\n', cwd='/',
+                                  capture_output=True, text=True, timeout=30)
+            used = [line.split() for line in (tmp / 'log').read_text().splitlines()]
+            assert [u[4] for u in used] == [f'N{n:02}.hex' for n in (1, 2, 8, 8, 9, 40)], used
+            assert {u[0] for u in used} == {str(tmp / name)} and f'PAKET: {name}.' in done.stdout
+            assert done.returncode == 0 and not done.stderr.strip(), done.stderr
+            assert done.stdout.count('TAMAM') == 5 and 'OLMADI: N08' in done.stdout and '40 kart bitti' in done.stdout
+    print('PASS one complete folder per rate. yukle.sh: order, chosen number, retry after a failure')
 
 
 LIVE = r"""#!/bin/bash
@@ -652,7 +659,7 @@ def tuning(folder):
     old = a.words()
     bus.run(500000)
     text = show(old, a.words())
-    assert text.count('Bütün kartlara aynı hızın dosyası yüklendi mi?') == 2, text
+    assert text.count('Bütün kartlara aynı hızın paketi yüklendi mi?') == 2, text
     print('PASS ayar.sh dene: finds the best setting, even after one that stops all traffic')
 
 
@@ -664,7 +671,7 @@ def main():
     parser.add_argument('--mbps', type=int, choices=(2, 5, 8), help='network at this rate only')
     args = parser.parse_args()
     if args.part in (None, 'loader'):
-        loader()
+        loader(args.folder)
     if args.part in (None, 'faults'):
         faults(args.folder)
     if args.part in (None, 'tuning'):

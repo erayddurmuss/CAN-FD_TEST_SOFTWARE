@@ -53,7 +53,7 @@ kanal() { # $1: 1 veya 2
   # Bu kartın kendi hataları. Artı işaretli sayı, son ölçümden beri olandır.
   echo "Hat sağlığı: Bus-off ${s[t + 12]} (+$((s[t + 12] - e[t + 12]))), atlanan ${s[t + 4]} (+$((s[t + 4] - e[t + 4]))), TEC ${s[t + 8]}, REC ${s[t + 9]}, hat hatası ${s[212 + $1]} (+$((s[212 + $1] - e[212 + $1]))), son hata ${hatalar[s[t + 10] & 7]} / ${hatalar[s[t + 11] & 7]}"
   if [ ${#gelen[@]} -eq 0 ]; then echo "VERİ GELEN KART YOK."
-    [ ${s[212 + $1]} -gt ${e[212 + $1]} ] && echo "Hattan bozuk paket geliyor. Bütün kartlara aynı hızın dosyası yüklendi mi?"
+    [ ${s[212 + $1]} -gt ${e[212 + $1]} ] && echo "Hattan bozuk paket geliyor. Bütün kartlara aynı hızın paketi yüklendi mi?"
   else
     echo "VERİ GELEN KARTLAR (${#gelen[@]}): $(liste "${gelen[@]}")"
     n=$(toplam_kayip $1)

@@ -1,4 +1,8 @@
-"""Build the periodic images of periodic/40-kart: 40 boards at 2, 5 and 8 Mbit/s."""
+"""Build the periodic images of periodic/40-kart: 40 boards at 2, 5 and 8 Mbit/s.
+
+--export writes them to one folder per rate, each complete with the scripts of
+periodic/40-kart, and packs every folder as a ZIP file in the output folder.
+"""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import os
@@ -6,11 +10,45 @@ from pathlib import Path
 from shutil import copyfile, which
 from subprocess import check_output, run
 from tempfile import TemporaryDirectory
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from build_periodic import verify
 from h753_project import ROOT, project
 
 SOURCE = 'periodic/40-kart/nodes.c'
+FOLDERS = {2: '40-kart', 5: '40-kart-5mbps', 8: '40-kart-8mbps'}
+SCRIPTS = ('yukle.sh', 'izle.sh', 'veri.sh', 'ayar.sh', 'ortak.sh')
+README = '''# 40 kart · {mbps} Mbit/s
+
+Her kart FDCAN1 ve FDCAN2'den aynı anda, kendi numarasıyla (N01 = `0x101` … N40 = `0x128`) saniyede 50 paket basar ve diğer kartları sayar. Hattaki **bütün kartlara bu klasörden** yükle.
+
+| Komut | Ne yapar |
+| --- | --- |
+| `bash yukle.sh` | Kartlara sırayla yükler. Kartı tak, Enter'a bas, **TAMAM** yazınca sıradakine geç |
+| `bash izle.sh` | **Kart listesi:** hangi karttan kaç paket geldi, toplam ve kayıp, örnekleme noktası, TDC |
+| `bash veri.sh` | **Baytlar:** her karttan gelen son paketin 64 baytı. `bash veri.sh 2` yalnızca N02'yi gösterir |
+| `bash ayar.sh dene` | Örnekleme noktalarını sırayla dener ve en iyisini önerir. `bash ayar.sh 70` elle değiştirir, `bash ayar.sh 0` geri alır |
+
+Aynı anda yalnızca bir komut ST-LINK'i kullanabilir. Açık olanı Ctrl+C ile durdur. `ortak.sh` diğerlerinin parçasıdır, silme.
+
+Bu klasörü `tools/build_nodes.py --export` üretir. Kaynak kod ve ayrıntılar: [40-kart](../40-kart).
+'''
+
+
+def export(images, output):
+    for mbps, name in FOLDERS.items():
+        folder, source = ROOT / 'periodic' / name, ROOT / 'periodic' / FOLDERS[2]
+        folder.mkdir(exist_ok=True)
+        for file in sorted((images / f'{mbps}mbps').glob('N*.hex')):
+            copyfile(file, folder / file.name)
+        if folder != source:
+            for script in SCRIPTS:
+                copyfile(source / script, folder / script)
+            (folder / 'README.md').write_text(README.format(mbps=mbps), encoding='utf-8')
+        with ZipFile(output / f'{name}.zip', 'w', ZIP_DEFLATED) as pack:
+            for file in sorted(folder.iterdir()):
+                if file.suffix in ('.hex', '.sh', '.md'):
+                    pack.write(file, f'{name}/{file.name}')
 
 
 def main():
@@ -18,6 +56,7 @@ def main():
     parser.add_argument('--cc', default='arm-none-eabi-gcc')
     parser.add_argument('--output', type=Path, default=ROOT / 'dist' / '40-kart')
     parser.add_argument('--elf', action='store_true', help='retain ELF files for emulation')
+    parser.add_argument('--export', action='store_true', help='update periodic/40-kart* and pack them')
     args = parser.parse_args()
     gcc = which(args.cc)
     if not gcc:
@@ -66,6 +105,8 @@ def main():
         images = list(pool.map(image, [(mbps, node) for mbps in (2, 5, 8) for node in range(1, 41)]))
     if len({data for _, data in images}) != 120:
         raise ValueError('Two boards have the same image')
+    if args.export:
+        export(args.output, args.output)
     print(f'PASS 120 images of about {images[0][0]} bytes, 2, 5 and 8 Mbit/s, N01 = 0x101 ... N40 = 0x128: {args.output}')
 
 
