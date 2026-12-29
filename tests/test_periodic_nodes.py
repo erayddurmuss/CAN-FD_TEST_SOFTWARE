@@ -3,8 +3,8 @@
 Every board boots its own HEX on a Cortex-M7 model with its own start time and
 crystal error. The bus passes one frame at a time and the lowest identifier
 wins. Registers are idealized: no wire timing, bit errors or physical ACK. The
-memory each board shows is then read by izle.sh through a stand-in for
-STM32_Programmer_CLI.
+memory each board shows is then read by izle.sh and veri.sh through a stand-in
+for STM32_Programmer_CLI.
 """
 import argparse
 import os
@@ -80,7 +80,7 @@ class Node(Board):
             def release(cpu, access, addr, size, value, ctx, can=can):
                 level = self.read(can + 0xA4)
                 assert value == level >> 8 & 63
-                self.write(can + 0xA4, ((value + 1) % 64) << 8 | (level & 127) - 1)
+                self.write(can + 0xA4, level & 63 << 16 | ((value + 1) % 64) << 8 | (level & 127) - 1)
 
             def control(cpu, access, addr, size, value, ctx, can=can):
                 if not value & 1:
@@ -111,6 +111,11 @@ class Node(Board):
     def words(self):
         return struct.unpack('<196I', self.cpu.mem_read(BOX, 784))
 
+    def memory(self):
+        """The areas that veri.sh reads, by address."""
+        return {a: struct.unpack(f'<{n // 4}I', self.cpu.mem_read(a, n)) for a, n in
+                ((BOX, 784), (0x4000A0A4, 4), (0x4000A4A4, 4), (0x4000AC04, 4608), (0x4000C004, 4608))}
+
     def port(self, route):
         w = self.words()[4 + 96 * (route - 1):][:96]
         return dict(zip(FIELDS, w), heard=w[16:56], lost=w[56:96])
@@ -122,7 +127,7 @@ class Node(Board):
         assert fill < 64, f'N{self.number:02} FIFO overflow'
         ram = RAM + (self.read(can + 0xA0) & 0xFFFC)
         self.cpu.mem_write(ram + 72 * ((get + fill) % 64), raw)
-        self.write(can + 0xA4, level + 1)
+        self.write(can + 0xA4, ((get + fill + 1) % 64) << 16 | get << 8 | fill + 1)
 
 
 class Buses:
@@ -131,6 +136,7 @@ class Buses:
         self.plugged = {1: set(nodes), 2: set(nodes)}
         self.wire = {1: None, 2: None}
         self.busy = {1: 0, 2: 0}
+        self.log = {1: [], 2: []}
 
     def finish(self, route):
         node, raw = self.wire[route]
@@ -142,6 +148,7 @@ class Buses:
             node.write(can + 0x40, 128)  # nobody answers: error passive, stays pending
             node.write(can + 0x44, 0x1B)
             return
+        self.log[route].append(raw)
         for peer in peers:
             peer.deliver(route, raw)
         del node.requests[route]
@@ -175,22 +182,30 @@ class Buses:
                     node.poll(self.now)
 
 
-def show(*dumps):
-    """What izle.sh prints for these consecutive reads."""
+def show(*dumps, name='izle.sh', only=None):
+    """What a script prints for these consecutive reads."""
     with TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         for i, words in enumerate(dumps):
-            lines = ['  Address:      : 0x38000000', '  Size          : 784 Bytes', '']
-            lines += ['0x%08X : ' % (BOX + 16 * j) + ' '.join('%08X' % w for w in words[4 * j:4 * j + 4]) + '\r'
-                      for j in range(49)] if words else ['Error: No STM32 target found!']
+            lines = [] if words else ['Error: No STM32 target found!']
+            areas = words if isinstance(words, dict) else {BOX: words or ()}
+            for start, area in areas.items():
+                lines += [f'  Address:      : 0x{start:08X}', f'  Size          : {4 * len(area)} Bytes', '']
+                lines += ['0x%08X : ' % (start + 4 * j) + ' '.join('%08X' % w for w in area[j:j + 4]) + '\r'
+                          for j in range(0, len(area), 4)]
             (tmp / str(i)).write_text('\n'.join(lines) + '\n')
         cli = tmp / 'STM32_Programmer_CLI'
-        cli.write_text(f'#!/bin/bash\n[ "$*" = "-c port=SWD mode=HOTPLUG -r32 0x38000000 784" ] || exit 9\n'
+        extra = '' if name == 'izle.sh' else \
+            ' -r32 0x4000A0A4 4 -r32 0x4000A4A4 4 -r32 0x4000AC04 4608 -r32 0x4000C004 4608'
+        cli.write_text(f'#!/bin/bash\n[ "$*" = "-c port=SWD mode=HOTPLUG -r32 0x38000000 784{extra}" ] || exit 9\n'
                        f'n=$(cat {tmp}/n 2>/dev/null || echo 0); echo $((n+1)) >{tmp}/n; cat {tmp}/$n\n')
         cli.chmod(0o755)
-        script = tmp / 'izle.sh'
-        script.write_text((SCRIPTS / 'izle.sh').read_text().replace('find / ', f'find {tmp} ').replace('sleep 1', 'sleep 0'))
-        done = subprocess.run(['bash', script, str(len(dumps) - 1)], capture_output=True, text=True, timeout=60)
+        script = tmp / name
+        script.write_text((SCRIPTS / name).read_text().replace('find / ', f'find {tmp} ').replace('sleep 1', 'sleep 0'))
+        turns = str(len(dumps) - 1)
+        argument = [turns] if name == 'izle.sh' else [only] if only else []
+        done = subprocess.run(['bash', script, *argument], capture_output=True, text=True, timeout=60,
+                              env=dict(os.environ, TUR=turns))
         assert done.returncode == 0 and not done.stderr, done.stderr
         return done.stdout
 
@@ -205,7 +220,22 @@ def settings(node):
         assert read(can + 0x0C) == 0x00810E33                # 2 Mbit/s, delay compensation
         assert read(can + 0x48) == 30 << 8
         assert read(RAM + bank) == 0x09010128                # accept 0x101..0x128 into FIFO 0
-        assert read(can + 0xA0) >> 16 & 127 == 64
+        assert read(can + 0xA0) & 0x7FFFFF == 64 << 16 | bank + 4  # where veri.sh looks
+
+
+def matrices(text):
+    """{channel: {identifier: (heading, bytes)}} as printed by veri.sh."""
+    found, channel, heading = {}, None, None
+    for line in text.splitlines():
+        if '- FDCAN' in line:
+            channel = found.setdefault(int(line.split('FDCAN')[1][0]), {})
+        elif line.startswith('ID 0x'):
+            heading = int(line[3:8], 16)
+            channel[heading] = line, bytearray()
+        elif line[5:7] == ' :' and line[2:5].strip().isdigit():
+            assert int(line[2:5]) == len(channel[heading][1])
+            channel[heading][1].extend(bytes.fromhex(line[7:]))
+    return found
 
 
 def network(folder, count):
@@ -233,6 +263,20 @@ def network(folder, count):
         assert text.count(f'VERİ GELEN KARTLAR ({count - 1})') == 2 and 'DİKKAT' not in text, text
         assert text.count('kayıp 0 ') == 2 * (count - 1) and 'Bozuk' not in text
         assert text.count('CAN çipi çalışıyor.') == 2 and text.count('alan kart var') == 2
+    node = nodes[count // 2]
+    old = node.memory()
+    bus.run(200000)
+    seen = matrices(show(old, node.memory(), name='veri.sh'))
+    for route in (1, 2):
+        assert set(seen[route]) == {0x100 + n for n in range(1, count + 1) if n != node.number}
+        heard = node.port(route)['heard']
+        for identifier, (heading, data) in seen[route].items():
+            total = heard[identifier - 0x101]
+            assert f'(N{identifier - 0x100:02})  64 bayt  saniyede 50 paket  toplam {total}' in heading, heading
+            # The newest frame of this board, byte for byte as it was on the bus.
+            last = [raw for raw in bus.log[route] if raw[:4] == struct.pack('<I', identifier << 18)][-1]
+            assert bytes(data) == last[8:] and data[4:] == b'\x55' * 60, identifier
+    print('PASS veri.sh prints the newest 64 bytes of every identifier as they were sent')
     print(f'PASS {count} boards, both channels: 50 frames a second from each to all others, none lost')
     return text
 
@@ -252,12 +296,18 @@ def faults(folder):
     assert 'VERİ GELEN KARTLAR (2): N01 N03' in text and 'Hiç gelmeyen: N04-N40' in text
     assert 'CEVAP VERMİYOR' in one_text and 'Bus-off oluyor' in one_text and 'VERİ GELEN KART YOK' in one_text, text
     assert not any(a.port(1)['lost']) and a.port(1)['heard'][2] > 25
+    old = b.memory()
+    bus.run(200000)
+    text = show(old, b.memory(), name='veri.sh', only='03')
+    assert {r: list(ids) for r, ids in matrices(text).items()} == {2: [0x103], 1: []} and 'Veri gelmiyor' in text, text
     print('PASS dead FDCAN1 transceiver on one board: FDCAN2 of that board and FDCAN1 of the others keep working')
 
     bus.plugged[2].discard(c)
     bus.run(400000)
-    old, lonely = a.words(), c.words()
+    old, lonely, stale = a.words(), c.words(), c.memory()
     bus.run(400000)
+    text = show(stale, c.memory(), name='veri.sh')
+    assert text.count('ŞU AN GELMİYOR, son paketi') == 2 and text.count('saniyede 50 paket') == 1, text
     text = show(old, a.words())
     assert 'ÖNCE GELDİ, ŞİMDİ GELMİYOR: N03' in text and 'KARTLAR (1): N02' in text, text
     text = show(lonely, c.words())

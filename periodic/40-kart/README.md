@@ -32,6 +32,15 @@ ST-LINK hangi karttaysa o kartın hangi kartlardan veri aldığını, saniyedeki
 - **ÇİP** satırı açılıştaki kısa darbe testinin sonucudur. **Bus-off** olan kanal 100 ms arayla kendiliğinden yeniden dener.
 - Kayıp, gönderenin sıra numarasındaki atlamalardan hesaplanır. Kablosu bir süre çıkarılan kart, o sırada kaçırdıklarını kayıp olarak gösterir.
 
+## Gelen baytları görme
+
+```sh
+bash veri.sh
+bash veri.sh 2
+```
+
+İlk komut, ST-LINK'in takılı olduğu karta gelen her ID'nin **en son paketini** 16 sütunlu matris olarak yazar. İkincisi yalnızca N02'den geleni gösterir. İlk 4 bayt sıra numarasıdır (küçük bayt önce) ve her pakette artar, kalanı `55`. Baytlar kartın CAN alma kuyruğundan (son 64 paket) okunur, ekran her paketi değil okuma anındaki en yeniyi gösterir.
+
 Sayaçlar `0x38000000` adresindedir, düzeni [nodes.h](nodes.h) içinde. Hattaki bütün kartlarda bu yazılım olmalı. Panel yazılımıyla (`FDCAN1-2`) aynı hatta karıştırma.
 
 ## Derleme ve doğrulama
