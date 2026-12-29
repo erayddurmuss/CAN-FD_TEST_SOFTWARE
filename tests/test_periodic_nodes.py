@@ -312,6 +312,8 @@ def faults(folder):
     assert two['bus_offs'] == 0 and two['heard'][0] > 25 and two['heard'][2] > 25 and not any(two['lost'])
     text = show(old, b.words())
     one_text = text[text.index('FDCAN1'):]
+    assert f"Bus-off {one['bus_offs']} (+{one['bus_offs'] - old[4 + 12]})" in one_text and one['bus_offs'] > old[4 + 12], text
+    assert 'Bus-off 0 (+0), atlanan 0 (+0)' in text and "50'DEN AZ" not in text, text
     assert 'VERİ GELEN KARTLAR (2): N01 N03' in text and 'Hiç gelmeyen: N04-N40' in text
     assert 'CEVAP VERMİYOR' in one_text and 'Bus-off oluyor' in one_text and 'VERİ GELEN KART YOK' in one_text, text
     assert not any(a.port(1)['lost']) and a.port(1)['heard'][2] > 25
@@ -362,6 +364,12 @@ def faults(folder):
     a.deliver(2, a_frame(0x102, 4))
     a.poll(bus.now)
     assert a.port(2)['lost'][1] == lost + 2
+    slow, later = list(old), list(old)
+    later[2] += 1000
+    later[4 + 96 + 16 + 1] += 30
+    later[4 + 96 + 16 + 2] += 50
+    text = show(slow, later)
+    assert "50'DEN AZ GELEN: N02 (30/sn)" in text and f'Kart {later[2] // 1000} saniyedir açık' in text, text
     print('PASS duplicate number, damaged frame, restarted sender and gaps are told apart')
 
     late = Node(folder, 40, start=0, busy=True)

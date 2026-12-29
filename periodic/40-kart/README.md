@@ -30,6 +30,8 @@ ST-LINK hangi karttaysa o kartın hangi kartlardan veri aldığını, saniyedeki
 
 - **alan kart var** en az bir kartın mesajı onayladığını gösterir. Hepsinin aldığını görmek için kartlara tek tek bak.
 - **ÇİP** satırı açılıştaki kısa darbe testinin sonucudur. **Bus-off** olan kanal 100 ms arayla kendiliğinden yeniden dener.
+- **Hat sağlığı** bağlı kartın kendi sayaçlarıdır. **Atlanan**, önceki paket hâlâ gidemediği için basılamayan paketlerdir. Son hata nominal / veri fazı sırasıyla yazılır.
+- **50'DEN AZ GELEN** kartlar için ST-LINK'i o karta takıp Bus-off, atlanan ve açık kalma süresine bak. Süre hep küçük kalıyorsa kart yeniden başlıyordur.
 - Kayıp, gönderenin sıra numarasındaki atlamalardan hesaplanır. Kablosu bir süre çıkarılan kart, o sırada kaçırdıklarını kayıp olarak gösterir.
 
 ## Gelen baytları görme
