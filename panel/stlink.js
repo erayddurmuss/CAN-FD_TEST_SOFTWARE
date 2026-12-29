@@ -173,15 +173,56 @@ class StlinkPort {
       polls: at(8),
     };
   }
-  static fault(state) {
+  static fault(state, name = 'N01') {
+    const text = {
+      2: 'adres veya profil ayarı geçersiz.',
+      3: 'saat hatası. 20 MHz kristali ve beslemeyi kontrol edin.',
+      4: 'donanım hatası verdi. CAN hattını kontrol edip kartı yeniden başlatın.',
+      5: 'Bus-Off durumunda. CAN hattını ve sonlandırmayı kontrol edip kartı yeniden başlatın.',
+    }[state];
+    return text ? name + ' ' + text : '';
+  }
+  async register(address) {
+    const b = await this.probe.read(address, 4);
+    return new DataView(b.buffer).getUint32(0, true);
+  }
+  // Reads the CAN controller of a board without changing anything on it.
+  async portReport(route) {
+    const can = 0x4000a000 + (route - 1) * 0x400;
+    const errors = await this.register(can + 0x40),
+      tec = errors & 255,
+      rec = (errors >>> 8) & 127;
+    const count = ' (TEC ' + tec + ' / REC ' + rec + ')';
+    // PD0 and PB12. A bus at rest reads 1.
+    let idle = false;
+    for (let i = 0; i < 8 && !idle; ++i)
+      idle = !!((await this.register(route === 1 ? 0x58020c10 : 0x58020410)) & (route === 1 ? 1 : 1 << 12));
+    if (!idle)
+      return 'alıcı ucu sürekli 0. Alıcı-verici beslemesini, seçiciyi ve CAN_H–CAN_L kısa devresini kontrol edin.';
+    if ((await this.register(can + 0x44)) & 128)
+      return 'Bus-Off. Kart kendi sinyalini okuyamıyor. Seçiciyi, alıcı-vericiyi ve 120 Ω dirençleri kontrol edin.';
+    if (await this.register(can + 0xd8)) return 'N01’i duyuyor ve cevabı hatta onaylanıyor' + count + '.';
+    if (tec) return 'N01’i duyuyor ama cevabını kimse onaylamıyor' + count + '.';
+    if (rec) return 'bozuk sinyal duyuyor' + count + '. 120 Ω dirençleri ve CAN_H / CAN_L yönünü kontrol edin.';
     return (
-      {
-        2: 'N01 adres veya profil ayarı geçersiz.',
-        3: 'N01 saat hatası. 20 MHz kristali ve beslemeyi kontrol edin.',
-        4: 'N01 donanım hatası verdi. CAN hattını kontrol edip kartı yeniden başlatın.',
-        5: 'N01 Bus-Off durumunda. CAN hattını ve sonlandırmayı kontrol edip kartı yeniden başlatın.',
-      }[state] || ''
+      'N01’den hiçbir şey duymadı' +
+      count +
+      '. Bu kanalı taradıysanız kartın seçicisini ve CAN bağlantısını kontrol edin.'
     );
+  }
+  // ST-LINK is on another board. Say how that board is doing.
+  async peerReport(h) {
+    const name = addr(h.address),
+      lines = ['ST-LINK ' + name + ' kartına bağlı. Test için N01 kartına bağlayın.'];
+    const trouble = StlinkPort.fault(h.state, name);
+    if (trouble) return [...lines, trouble].join('\n');
+    await pause(20);
+    if ((await this.header()).polls === h.polls)
+      return [...lines, name + ' işlemcisi çalışmıyor. Kartı yeniden başlatın.'].join('\n');
+    lines.push(name + ' yazılımı ve kristali çalışıyor.');
+    for (const route of h.route ? [h.route] : [1, 2])
+      lines.push('FDCAN' + route + ': ' + (await this.portReport(route).catch(() => 'durumu okunamadı.')));
+    return lines.join('\n');
   }
   async open() {
     try {
@@ -229,7 +270,7 @@ class StlinkPort {
     if (!h) throw new Error('Kart belleği okunamadı. SWD kablosunu ve beslemeyi kontrol edin.');
     if (h.magic !== SWD.magic || h.version !== SWD.version)
       throw new Error('Kartta ST-LINK destekli yazılım yok. Güncel N01.hex dosyasını yükleyin.');
-    if (!h.gateway) throw new Error('ST-LINK ' + addr(h.address) + ' kartına bağlı. N01 kartına bağlayın.');
+    if (!h.gateway) throw new Error(await this.peerReport(h));
     const trouble = StlinkPort.fault(h.state);
     if (trouble) throw new Error(trouble);
     await pause(20);

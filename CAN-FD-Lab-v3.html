@@ -1142,7 +1142,8 @@ dialog::backdrop {
   overflow-wrap: anywhere;
   user-select: text;
 }
-#alert {
+#alert,
+.lines {
   white-space: pre-line;
 }
 #modalBody p {
@@ -2120,7 +2121,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     </main>
     <footer>
       <span id="footerMode">Sanal ağ · Fiziksel ölçüm yapılmıyor</span><span id="channel"></span
-      ><span class="right">CAN FD · 29 bit</span><span>Nominal 500 kbit/s</span><span>v3.3</span>
+      ><span class="right">CAN FD · 29 bit</span><span>Nominal 500 kbit/s</span><span>v3.3.1</span>
     </footer>
     <dialog id="dialog">
       <div class="pane-title">
@@ -2850,15 +2851,56 @@ class StlinkPort {
       polls: at(8),
     };
   }
-  static fault(state) {
+  static fault(state, name = 'N01') {
+    const text = {
+      2: 'adres veya profil ayarı geçersiz.',
+      3: 'saat hatası. 20 MHz kristali ve beslemeyi kontrol edin.',
+      4: 'donanım hatası verdi. CAN hattını kontrol edip kartı yeniden başlatın.',
+      5: 'Bus-Off durumunda. CAN hattını ve sonlandırmayı kontrol edip kartı yeniden başlatın.',
+    }[state];
+    return text ? name + ' ' + text : '';
+  }
+  async register(address) {
+    const b = await this.probe.read(address, 4);
+    return new DataView(b.buffer).getUint32(0, true);
+  }
+  // Reads the CAN controller of a board without changing anything on it.
+  async portReport(route) {
+    const can = 0x4000a000 + (route - 1) * 0x400;
+    const errors = await this.register(can + 0x40),
+      tec = errors & 255,
+      rec = (errors >>> 8) & 127;
+    const count = ' (TEC ' + tec + ' / REC ' + rec + ')';
+    // PD0 and PB12. A bus at rest reads 1.
+    let idle = false;
+    for (let i = 0; i < 8 && !idle; ++i)
+      idle = !!((await this.register(route === 1 ? 0x58020c10 : 0x58020410)) & (route === 1 ? 1 : 1 << 12));
+    if (!idle)
+      return 'alıcı ucu sürekli 0. Alıcı-verici beslemesini, seçiciyi ve CAN_H–CAN_L kısa devresini kontrol edin.';
+    if ((await this.register(can + 0x44)) & 128)
+      return 'Bus-Off. Kart kendi sinyalini okuyamıyor. Seçiciyi, alıcı-vericiyi ve 120 Ω dirençleri kontrol edin.';
+    if (await this.register(can + 0xd8)) return 'N01’i duyuyor ve cevabı hatta onaylanıyor' + count + '.';
+    if (tec) return 'N01’i duyuyor ama cevabını kimse onaylamıyor' + count + '.';
+    if (rec) return 'bozuk sinyal duyuyor' + count + '. 120 Ω dirençleri ve CAN_H / CAN_L yönünü kontrol edin.';
     return (
-      {
-        2: 'N01 adres veya profil ayarı geçersiz.',
-        3: 'N01 saat hatası. 20 MHz kristali ve beslemeyi kontrol edin.',
-        4: 'N01 donanım hatası verdi. CAN hattını kontrol edip kartı yeniden başlatın.',
-        5: 'N01 Bus-Off durumunda. CAN hattını ve sonlandırmayı kontrol edip kartı yeniden başlatın.',
-      }[state] || ''
+      'N01’den hiçbir şey duymadı' +
+      count +
+      '. Bu kanalı taradıysanız kartın seçicisini ve CAN bağlantısını kontrol edin.'
     );
+  }
+  // ST-LINK is on another board. Say how that board is doing.
+  async peerReport(h) {
+    const name = addr(h.address),
+      lines = ['ST-LINK ' + name + ' kartına bağlı. Test için N01 kartına bağlayın.'];
+    const trouble = StlinkPort.fault(h.state, name);
+    if (trouble) return [...lines, trouble].join('\n');
+    await pause(20);
+    if ((await this.header()).polls === h.polls)
+      return [...lines, name + ' işlemcisi çalışmıyor. Kartı yeniden başlatın.'].join('\n');
+    lines.push(name + ' yazılımı ve kristali çalışıyor.');
+    for (const route of h.route ? [h.route] : [1, 2])
+      lines.push('FDCAN' + route + ': ' + (await this.portReport(route).catch(() => 'durumu okunamadı.')));
+    return lines.join('\n');
   }
   async open() {
     try {
@@ -2906,7 +2948,7 @@ class StlinkPort {
     if (!h) throw new Error('Kart belleği okunamadı. SWD kablosunu ve beslemeyi kontrol edin.');
     if (h.magic !== SWD.magic || h.version !== SWD.version)
       throw new Error('Kartta ST-LINK destekli yazılım yok. Güncel N01.hex dosyasını yükleyin.');
-    if (!h.gateway) throw new Error('ST-LINK ' + addr(h.address) + ' kartına bağlı. N01 kartına bağlayın.');
+    if (!h.gateway) throw new Error(await this.peerReport(h));
     const trouble = StlinkPort.fault(h.state);
     if (trouble) throw new Error(trouble);
     await pause(20);
@@ -3917,6 +3959,7 @@ function scan() {
     if ([...l.bench.nodes.values()].some((n) => n.state === 5)) l.bench.command(OP.RESET);
     // A scan must not inherit a previous sweep. Keep UID collision history.
     l.bench.nodes.clear();
+    l.acked = false;
     l.bench.command(OP.SCAN, { route: l.route });
   }
   scanUntil = clock() + 900;
@@ -3958,6 +4001,8 @@ function wireFrame(link, f) {
   if (serial !== link || !link.gateway) return;
   const node = f.id > 0x100 && f.id <= 0x128 ? f.id - 0x100 : 0;
   const c = lane(f.route)?.bench.cfg;
+  // The board lists a command only after another board has acknowledged it.
+  if (f.sent && f.id === 0x60 && lane(f.route)) lane(f.route).acked = true;
   // A test frame carries only a session tag. Its ends come from that session.
   const known = f.brs && c && ((f.id >>> 20) & 255) === (c.run & 255);
   monitor.add({
@@ -4174,7 +4219,7 @@ async function connect(probe = false) {
         log(text + (taken ? ' (' + e.message + ')' : ''), 'error');
         modal(
           'ST-LINK bağlantısı kurulamadı',
-          '<p id="linkError"></p>' +
+          '<p id="linkError" class="lines"></p>' +
             (linux
               ? '<p>Linux, USB aygıtlarına erişim için bir kez izin tanımlanmasını ister. Terminalde şunu çalıştırın, sonra ST-LINK’i çıkarıp yeniden takın:</p><pre id="udev"></pre><button class="btn" id="copyUdev">Komutu kopyala</button>'
               : ''),
@@ -4593,6 +4638,20 @@ function problem(l) {
   const c = config(l.route);
   return validate(c, size) || l.bench.check(c, true);
 }
+// N01 is alone on this bus. Its own CAN controller tells which part to check.
+function lonely(l) {
+  const g = wireTrace() && serial.gateway && l.bench.visible(serial.gateway.id);
+  if (!g || l.bench.ids.some((i) => i !== g.id && l.bench.visible(i))) return '';
+  if (g.off)
+    return ' N01 kendi gönderdiği sinyali okuyamıyor. N01’in seçicisini, alıcı-verici beslemesini ve hattaki 120 Ω dirençleri kontrol edin.';
+  if (l.acked)
+    return ' Hattaki bir kart N01’i duyuyor ama cevabı dönmüyor. ST-LINK’i sessiz karta takıp bağlanın, panel o kartın durumunu yazar.';
+  return g.tec
+    ? ' N01 gönderiyor ama hiçbir kart duymuyor (TEC ' +
+        g.tec +
+        '). Diğer kartın beslemesini, seçicisini ve CAN_H / CAN_L bağlantısını kontrol edin.'
+    : ' N01 hatta hiç gönderemiyor (TEC 0). N01’in seçicisini ve alıcı-verici beslemesini kontrol edin.';
+}
 function overall() {
   const list = used(),
     running = list.filter((l) => l.bench.busy);
@@ -4616,6 +4675,9 @@ function paintLane(route) {
   const { sample: s, result: r, phase, cfg } = l.bench;
   const c = cfg || config(l.route);
   set2($('lane' + route).cells[0], busName(l.route));
+  // Before a test these are the present values of the gateway's own port.
+  const own = !cfg && l.bench.visible(serial?.gateway?.id ?? 1);
+  const live = !r && own ? own : s;
   const lossy = r && (r.lost || r.corrupt || r.duplicate);
   tag(
     'phase' + route,
@@ -4636,9 +4698,8 @@ function paintLane(route) {
       s.txUS && s.txUS < 0xffffffff
         ? ((s.tx * 8 * c.len) / s.txUS).toLocaleString('tr-TR', { maximumSignificantDigits: 3 })
         : '—',
-    tec: s.tec + ' / ' + s.rec,
-    // Without a test this is the present state of the gateway's own port.
-    busOff: s.off || (!cfg && l.bench.visible(1)?.off) ? 'Evet' : r?.issue || !cfg ? '—' : 'Hayır',
+    tec: live.tec + ' / ' + live.rec,
+    busOff: s.off || own?.off ? 'Evet' : r?.issue || !cfg ? '—' : 'Hayır',
   };
   for (const [key, text] of Object.entries(values)) set(key + route, text);
   $('loss' + route).className = r?.lost ? 'bad' : '';
@@ -4777,7 +4838,9 @@ function paint() {
     if (common) return '';
     const { bench, note } = l;
     if (working) return bench.issue || note;
-    return note || bench.result?.issue || (scanUntil || bench.result ? '' : problem(l));
+    if (note || bench.result?.issue || scanUntil || bench.result) return note || bench.result?.issue || '';
+    const text = problem(l);
+    return text && text + lonely(l);
   });
   const free = !common && list.some((l) => !problem(l));
   let alert = common || trouble.map((t, i) => t && (pair ? busName(list[i].route) + ' · ' : '') + t);

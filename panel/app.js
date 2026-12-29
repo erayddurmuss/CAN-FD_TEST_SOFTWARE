@@ -558,6 +558,7 @@ function scan() {
     if ([...l.bench.nodes.values()].some((n) => n.state === 5)) l.bench.command(OP.RESET);
     // A scan must not inherit a previous sweep. Keep UID collision history.
     l.bench.nodes.clear();
+    l.acked = false;
     l.bench.command(OP.SCAN, { route: l.route });
   }
   scanUntil = clock() + 900;
@@ -599,6 +600,8 @@ function wireFrame(link, f) {
   if (serial !== link || !link.gateway) return;
   const node = f.id > 0x100 && f.id <= 0x128 ? f.id - 0x100 : 0;
   const c = lane(f.route)?.bench.cfg;
+  // The board lists a command only after another board has acknowledged it.
+  if (f.sent && f.id === 0x60 && lane(f.route)) lane(f.route).acked = true;
   // A test frame carries only a session tag. Its ends come from that session.
   const known = f.brs && c && ((f.id >>> 20) & 255) === (c.run & 255);
   monitor.add({
@@ -815,7 +818,7 @@ async function connect(probe = false) {
         log(text + (taken ? ' (' + e.message + ')' : ''), 'error');
         modal(
           'ST-LINK bağlantısı kurulamadı',
-          '<p id="linkError"></p>' +
+          '<p id="linkError" class="lines"></p>' +
             (linux
               ? '<p>Linux, USB aygıtlarına erişim için bir kez izin tanımlanmasını ister. Terminalde şunu çalıştırın, sonra ST-LINK’i çıkarıp yeniden takın:</p><pre id="udev"></pre><button class="btn" id="copyUdev">Komutu kopyala</button>'
               : ''),
@@ -1234,6 +1237,20 @@ function problem(l) {
   const c = config(l.route);
   return validate(c, size) || l.bench.check(c, true);
 }
+// N01 is alone on this bus. Its own CAN controller tells which part to check.
+function lonely(l) {
+  const g = wireTrace() && serial.gateway && l.bench.visible(serial.gateway.id);
+  if (!g || l.bench.ids.some((i) => i !== g.id && l.bench.visible(i))) return '';
+  if (g.off)
+    return ' N01 kendi gönderdiği sinyali okuyamıyor. N01’in seçicisini, alıcı-verici beslemesini ve hattaki 120 Ω dirençleri kontrol edin.';
+  if (l.acked)
+    return ' Hattaki bir kart N01’i duyuyor ama cevabı dönmüyor. ST-LINK’i sessiz karta takıp bağlanın, panel o kartın durumunu yazar.';
+  return g.tec
+    ? ' N01 gönderiyor ama hiçbir kart duymuyor (TEC ' +
+        g.tec +
+        '). Diğer kartın beslemesini, seçicisini ve CAN_H / CAN_L bağlantısını kontrol edin.'
+    : ' N01 hatta hiç gönderemiyor (TEC 0). N01’in seçicisini ve alıcı-verici beslemesini kontrol edin.';
+}
 function overall() {
   const list = used(),
     running = list.filter((l) => l.bench.busy);
@@ -1257,6 +1274,9 @@ function paintLane(route) {
   const { sample: s, result: r, phase, cfg } = l.bench;
   const c = cfg || config(l.route);
   set2($('lane' + route).cells[0], busName(l.route));
+  // Before a test these are the present values of the gateway's own port.
+  const own = !cfg && l.bench.visible(serial?.gateway?.id ?? 1);
+  const live = !r && own ? own : s;
   const lossy = r && (r.lost || r.corrupt || r.duplicate);
   tag(
     'phase' + route,
@@ -1277,9 +1297,8 @@ function paintLane(route) {
       s.txUS && s.txUS < 0xffffffff
         ? ((s.tx * 8 * c.len) / s.txUS).toLocaleString('tr-TR', { maximumSignificantDigits: 3 })
         : '—',
-    tec: s.tec + ' / ' + s.rec,
-    // Without a test this is the present state of the gateway's own port.
-    busOff: s.off || (!cfg && l.bench.visible(1)?.off) ? 'Evet' : r?.issue || !cfg ? '—' : 'Hayır',
+    tec: live.tec + ' / ' + live.rec,
+    busOff: s.off || own?.off ? 'Evet' : r?.issue || !cfg ? '—' : 'Hayır',
   };
   for (const [key, text] of Object.entries(values)) set(key + route, text);
   $('loss' + route).className = r?.lost ? 'bad' : '';
@@ -1418,7 +1437,9 @@ function paint() {
     if (common) return '';
     const { bench, note } = l;
     if (working) return bench.issue || note;
-    return note || bench.result?.issue || (scanUntil || bench.result ? '' : problem(l));
+    if (note || bench.result?.issue || scanUntil || bench.result) return note || bench.result?.issue || '';
+    const text = problem(l);
+    return text && text + lonely(l);
   });
   const free = !common && list.some((l) => !problem(l));
   let alert = common || trouble.map((t, i) => t && (pair ? busName(list[i].route) + ' · ' : '') + t);

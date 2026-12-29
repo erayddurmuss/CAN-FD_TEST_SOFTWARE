@@ -13,20 +13,21 @@ from playwright.sync_api import sync_playwright, expect
 from test_both_channels import Network, ROOT
 
 
-def main(folder, panel):
+def main(folder, panel, part):
     network = Network(folder, 3)
     boards, start = network.wiring.boards, time.monotonic()
+    probe = 0  # The board that carries the ST-LINK.
 
     def step():
         network.step(int((time.monotonic() - start) * 1e6))
 
     def read(address, length):
         step()
-        return list(boards[0].cpu.mem_read(address, length))
+        return list(boards[probe].cpu.mem_read(address, length))
 
     def write(address, data):
         step()
-        boards[0].cpu.mem_write(address, bytes(data))
+        boards[probe].cpu.mem_write(address, bytes(data))
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=shutil.which('chromium'))
@@ -67,63 +68,111 @@ def main(folder, panel):
         expect(at('footerMode')).to_contain_text('ST-LINK · N01')
         expect(at('route')).to_have_value('0')
         expect(at('online')).to_have_text('FDCAN1 3/3 · FDCAN2 3/3')
-        for src, dst, a, b, size in [(1, 3, 8, 5, 64), (3, 2, 2, 5, 12), (2, 1, 5, 2, 1)]:
-            start_test(src, dst, a, b, size)
-            expect(at('phase')).to_have_text('Tamamlandı')
+        if part == 'runs':
+            for src, dst, a, b, size in [(1, 3, 8, 5, 64), (3, 2, 2, 5, 12), (2, 1, 5, 2, 1)]:
+                start_test(src, dst, a, b, size)
+                expect(at('phase')).to_have_text('Tamamlandı')
+                for route in '12':
+                    expect(at('phase' + route)).to_have_text('Tamamlandı')
+                    expect(at('tx' + route)).to_have_text('40')
+                    expect(at('rx' + route)).to_have_text('40')
+                    expect(at('loss' + route)).to_have_text('0')
+                print(f'PASS one click, FDCAN1 {a} + FDCAN2 {b} Mbit/s, N{src} -> N{dst}, {size} bytes, 40 / 40 twice')
             for route in '12':
-                expect(at('phase' + route)).to_have_text('Tamamlandı')
-                expect(at('tx' + route)).to_have_text('40')
-                expect(at('rx' + route)).to_have_text('40')
-                expect(at('loss' + route)).to_have_text('0')
-            print(f'PASS one click, FDCAN1 {a} + FDCAN2 {b} Mbit/s, N{src} -> N{dst}, {size} bytes, 40 / 40 twice')
-        for route in '12':
-            at('query').fill('FDCAN' + route)
-            expect(at('traceRows').locator('tr.data').first).to_contain_text('FDCAN' + route)
-        at('query').fill('')
+                at('query').fill('FDCAN' + route)
+                expect(at('traceRows').locator('tr.data').first).to_contain_text('FDCAN' + route)
+            at('query').fill('')
 
-        # FDCAN2 has no cable: both are selected, FDCAN1 is not disturbed.
-        network.wiring.plugged = (1,)
-        at('defaults').click()
-        expect(at('online')).to_have_text(re.compile('FDCAN1 3/3 · FDCAN2 [01]/3'))
-        expect(at('alert')).to_contain_text('FDCAN2')
-        expect(at('busOff2')).to_have_text('Evet')
-        start_test(1, 2, 8, 5, 64, 100)
-        expect(at('phase')).to_have_text('Kısmen tamamlandı')
-        expect(at('rx1')).to_have_text('100')
-        expect(at('loss1')).to_have_text('0')
-        expect(at('phase2')).to_have_text('Başlatılmadı')
-        print('PASS FDCAN2 unplugged and Bus-Off, FDCAN1 100 / 100')
-        network.wiring.plugged = (1, 2)
-        at('scan').click()
-        expect(at('online')).to_have_text('FDCAN1 3/3 · FDCAN2 3/3')
+            # FDCAN2 has no cable: both are selected, FDCAN1 is not disturbed.
+            network.wiring.plugged = (1,)
+            at('defaults').click()
+            expect(at('online')).to_have_text(re.compile('FDCAN1 3/3 · FDCAN2 [01]/3'))
+            expect(at('alert')).to_contain_text('FDCAN2')
+            expect(at('busOff2')).to_have_text('Evet')
+            start_test(1, 2, 8, 5, 64, 100)
+            expect(at('phase')).to_have_text('Kısmen tamamlandı')
+            expect(at('rx1')).to_have_text('100')
+            expect(at('loss1')).to_have_text('0')
+            expect(at('phase2')).to_have_text('Başlatılmadı')
+            print('PASS FDCAN2 unplugged and Bus-Off, FDCAN1 100 / 100')
+            network.wiring.plugged = (1, 2)
+            at('scan').click()
+            expect(at('online')).to_have_text('FDCAN1 3/3 · FDCAN2 3/3')
 
-        # The cable is pulled while both are sending.
-        start_test(1, 3, 5, 5, 64, 600)
-        expect(at('phase2')).to_have_text('Çalışıyor')
-        page.wait_for_timeout(1000)
-        network.wiring.plugged = (1,)
-        expect(at('phase2')).to_have_text('Doğrulanamadı')
-        expect(at('phase1')).to_have_text('Çalışıyor')
-        expect(at('phase1')).to_have_text('Tamamlandı')
-        expect(at('rx1')).to_have_text('600')
-        expect(at('phase')).to_have_text('Kısmen tamamlandı')
-        network.wiring.plugged = (1, 2)
-        page.wait_for_timeout(1500)
-        at('scan').click()
-        expect(at('online')).to_have_text('FDCAN1 3/3 · FDCAN2 3/3')
-        start_test(2, 3, 8, 5, 48)
-        expect(at('phase')).to_have_text('Tamamlandı')
-        print('PASS FDCAN2 pulled while sending, FDCAN1 600 / 600, then both again after one scan')
-
-        # One bus on purpose.
-        for route, a, b in (('1', 8, None), ('2', None, 5)):
-            at('route').select_option(route)
-            expect(at('online')).to_have_text('3 / 3 aktif')
-            start_test(1, 2, a, b, 32)
-            expect(at('rx' + route)).to_have_text('40')
+            # The cable is pulled while both are sending.
+            start_test(1, 3, 5, 5, 64, 600)
+            expect(at('phase2')).to_have_text('Çalışıyor')
+            page.wait_for_timeout(1000)
+            network.wiring.plugged = (1,)
+            expect(at('phase2')).to_have_text('Doğrulanamadı')
+            expect(at('phase1')).to_have_text('Çalışıyor')
+            expect(at('phase1')).to_have_text('Tamamlandı')
+            expect(at('rx1')).to_have_text('600')
+            expect(at('phase')).to_have_text('Kısmen tamamlandı')
+            network.wiring.plugged = (1, 2)
+            page.wait_for_timeout(1500)
+            at('scan').click()
+            expect(at('online')).to_have_text('FDCAN1 3/3 · FDCAN2 3/3')
+            start_test(2, 3, 8, 5, 48)
             expect(at('phase')).to_have_text('Tamamlandı')
-            expect(at('lane' + ('2' if route == '1' else '1'))).to_be_hidden()
-        print('PASS each bus alone')
+            print('PASS FDCAN2 pulled while sending, FDCAN1 600 / 600, then both again after one scan')
+
+            # One bus on purpose.
+            for route, a, b in (('1', 8, None), ('2', None, 5)):
+                at('route').select_option(route)
+                expect(at('online')).to_have_text('3 / 3 aktif')
+                start_test(1, 2, a, b, 32)
+                expect(at('rx' + route)).to_have_text('40')
+                expect(at('phase')).to_have_text('Tamamlandı')
+                expect(at('lane' + ('2' if route == '1' else '1'))).to_be_hidden()
+            print('PASS each bus alone')
+        else:
+            # The panel names the part to check. ST-LINK then moves to N02.
+            for fault, plugged, tec, first, second in [
+                    ('deaf', (1, 2), '128 / 0', 'hiçbir kart duymuyor (TEC 128)', 'FDCAN1: N01’den hiçbir şey duymadı'),
+                    ('stuck', (1, 2), '0 / 0', 'hiç gönderemiyor (TEC 0)', 'FDCAN1: alıcı ucu sürekli 0'),
+                    ('mute', (1, 2), '0 / 0', 'bir kart N01’i duyuyor', 'FDCAN1: N01’i duyuyor ama cevabını kimse'),
+                    (None, (2,), None, 'kendi gönderdiği sinyali okuyamıyor', 'FDCAN1: N01’den hiçbir şey duymadı')]:
+                at('route').select_option('1')
+                network.wiring.fault, network.wiring.plugged = fault, plugged
+                for i in range(1, 3):  # power-cycled with the fault present
+                    boards[i] = network.start(i + 1)
+                if fault == 'stuck':
+                    for board in boards:
+                        board.write(0x58020C10, 0)
+                at('scan').click()
+                expect(at('alert')).to_contain_text('yanıt vermiyor' if fault else 'Hat hatası')
+                expect(at('alert')).to_contain_text(first)
+                if tec:
+                    expect(at('tec1')).to_have_text(tec)
+                else:
+                    expect(at('busOff1')).to_have_text('Evet')
+                at('port').click()
+                expect(at('footerMode')).to_contain_text('Seri port kapalı')
+                probe = 1
+                at('swd').click()
+                expect(at('linkError')).to_contain_text('ST-LINK N02 kartına bağlı')
+                expect(at('linkError')).to_contain_text('N02 yazılımı ve kristali çalışıyor')
+                expect(at('linkError')).to_contain_text(second)
+                at('close').click()
+                probe = 0
+                network.wiring.fault, network.wiring.plugged = None, (1, 2)
+                for board in boards:
+                    board.write(0x58020C10, 1)
+                boards[1] = network.start(2)
+                at('swd').click()
+                expect(at('online')).to_have_text('FDCAN1 3/3 · FDCAN2 3/3')
+                print(f'PASS fault {fault or "open cable"}: explained on N01 and on N02, repaired')
+            # A board without a working crystal never opens its CAN port.
+            at('port').click()
+            probe, state = 1, boards[1].read(0x3800000C)
+            assert state == 1
+            real = boards[1].cpu.mem_read
+            boards[1].cpu.mem_read = lambda a, n: (real(a, 12) + b'\x03\0\0\0' + real(a + 16, n - 16)
+                                                   if a == 0x38000000 else real(a, n))
+            at('swd').click()
+            expect(at('linkError')).to_contain_text('N02 saat hatası. 20 MHz kristali')
+            print('PASS crystal fault of N02 reported through ST-LINK')
         assert page.evaluate('FakeStlink.violation') is None, page.evaluate('FakeStlink.violation')
         assert not errors, errors
         browser.close()
@@ -133,5 +182,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('folder', type=Path)
     parser.add_argument('--panel', type=Path, default=ROOT / 'CAN-FD-Lab-v3.html')
+    parser.add_argument('--part', choices=('runs', 'faults'))
     args = parser.parse_args()
-    main(args.folder, args.panel)
+    for part in (args.part,) if args.part else ('runs', 'faults'):
+        main(args.folder, args.panel, part)

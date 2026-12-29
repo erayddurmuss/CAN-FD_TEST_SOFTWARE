@@ -118,8 +118,13 @@ const ask = m=>new Promise(d=>{inbox.push(d); console.log(JSON.stringify(m));}).
 
 
 class Wiring:
-    """Two separate buses. plugged names those with cables on them."""
+    """Two separate buses. plugged names those with cables on them.
+
+    fault breaks FDCAN1. deaf: nobody hears a sender, which stays error
+    passive. stuck: a transceiver holds RX low, so that no controller ever
+    sends. mute: only the frames of N01 arrive."""
     plugged = ()
+    fault = None
 
     def __init__(self):
         self.boards = []
@@ -131,6 +136,9 @@ class Wiring:
     def port(self, board, route):
         can, ram = 0x4000A000 + (route-1) * 0x400, 0x4000AC00 + (route-1) * 0x1400
         board.write(can + 0xC4, 8)
+        # The RX pin of a bus at rest: PD0 or PB12.
+        pin = (0x58020C10, 1) if route == 1 else (0x58020410, 1 << 12)
+        board.write(pin[0], board.read(pin[0]) | pin[1])
 
         def transmit(*_):
             data = bytes(board.cpu.mem_read(ram + 0xD80, 72))
@@ -142,6 +150,13 @@ class Wiring:
                 board.write(can + 0x44, 0x80)           # Bus-Off
                 board.write(can + 0x18, board.read(can + 0x18) | 1)
                 return
+            fault = self.fault if route == 1 else None
+            if fault in ('deaf', 'stuck') or (fault == 'mute' and board is not self.boards[0]):
+                board.write(can + 0xCC, 1)
+                board.write(can + 0xD8, 0)
+                board.write(can + 0x40, 0 if fault == 'stuck' else 128)
+                return
+            board.write(can + 0x40, 0)
             board.write(can + 0xCC, 0)
             board.write(can + 0xD8, 1)
             for peer in self.boards:

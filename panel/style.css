@@ -1135,7 +1135,8 @@ dialog::backdrop {
   overflow-wrap: anywhere;
   user-select: text;
 }
-#alert {
+#alert,
+.lines {
   white-space: pre-line;
 }
 #modalBody p {

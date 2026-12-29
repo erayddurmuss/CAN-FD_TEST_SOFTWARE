@@ -262,7 +262,8 @@ def check_stlink(page):
       };
       setInterval(()=>{ if(!board.frozen) for(const r of [1,2]) peers[r].step(10); service(); },10);
       board.usb=()=>board.device=new FakeStlink({stuck:board.stuck&&!(board.stuck=false),reachable:()=>!board.off, waitEvery:11,
-        read:async(a,n)=>{service(); return mem.slice(a-0x38000000,a-0x38000000+n);},
+        read:async(a,n)=>{service(); if(a>=0x58000000) return new Uint8Array(n).fill(255);
+          if(a<0x38000000||a>=0x40000000) return new Uint8Array(n); return mem.slice(a-0x38000000,a-0x38000000+n);},
         write:async(a,b)=>{mem.set(b,a-0x38000000);}});
       Object.defineProperty(navigator,'usb',{value:{requestDevice:async({filters})=>{
         if(!filters.some(f=>f.vendorId===0x483&&f.productId===0x3748)) throw Error('filter');
@@ -294,6 +295,7 @@ def check_stlink(page):
     element('lab').click()
     element('resetNet').click()
     refused('board.gateway=0', 'N05 kartına bağlı', 'board.gateway=1')
+    refused('board.gateway=0;board.state=3', 'N05 saat hatası', 'board.gateway=1;board.state=1')
     refused('board.magic=0', 'Güncel N01.hex', 'board.magic=0x4c444643')
     refused('board.state=5', 'Bus-Off', 'board.state=1')
     refused('board.frozen=true', 'işlemcisi çalışmıyor', 'board.frozen=false')

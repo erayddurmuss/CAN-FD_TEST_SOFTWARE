@@ -120,7 +120,11 @@ class FakeStlink {
     this.must(b[1] === 7 || b[1] === 8, 'debug command ' + b[1]);
     this.must(!(address & 3) && !(length & 3) && length, 'alignment');
     this.must((address & 1023) + length <= 1024, 'crosses 1 KiB');
-    this.must(address >= 0x38000000 && address + length <= 0x38010000, 'outside SRAM4');
+    // Reads may also look at the CAN controllers and the inputs of port B and D.
+    const port = [0x40, 0x44, 0xd8].some((r) => address === 0x4000a000 + r || address === 0x4000a400 + r) ||
+      address === 0x58020c10 || address === 0x58020410;
+    this.must((address >= 0x38000000 && address + length <= 0x38010000) || (b[1] === 7 && port && length === 4),
+      'outside SRAM4');
     this.must(b.slice(8).every((x) => !x), 'AP number');
     if (b[1] === 8) {
       const host = address >= 0x38000040 && address + length <= 0x38000480;
