@@ -1,4 +1,4 @@
-"""Build the 40 periodic images of periodic/40-kart. They differ in one number."""
+"""Build the periodic images of periodic/40-kart: 40 boards at 2, 5 and 8 Mbit/s."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import os
@@ -42,10 +42,11 @@ def main():
 
         common = list(pool.map(compile_common, enumerate(sources)))
 
-        def image(node):
-            path = work / f'N{node:02}.hex'
+        def image(variant):
+            mbps, node = variant
+            path = work / f'{mbps}mbps' / f'N{node:02}.hex'
             obj, elf = path.with_suffix('.o'), path.with_suffix('.elf')
-            run([*cc, *flags, f'-DNODE_NUMBER={node}', '-Wall', '-Wextra', '-Werror', '-std=c11',
+            run([*cc, *flags, f'-DNODE_NUMBER={node}', f'-DNODE_MBPS={mbps}', '-Wall', '-Wextra', '-Werror', '-std=c11',
                  '-c', SOURCE, '-o', obj], cwd=ROOT, check=True)
             run([*cc, '-nostartfiles', startup('crti.o'), *common, obj, startup('crtn.o'),
                  '-T', 'tools/stm32h753vi.ld', '--specs=nano.specs',
@@ -54,15 +55,18 @@ def main():
             run([prefix + 'objcopy', '--gap-fill', '0xff', '-O', 'ihex', elf, path], check=True)
             nm = check_output([prefix + 'nm', '--defined-only', elf], text=True)
             symbols = {c[2]: int(c[0], 16) for line in nm.splitlines() if len(c := line.split()) == 3}
-            size = verify(path, symbols, (3, 2, 3, 50, 64, 0x100 + node, 0x55))
+            size = verify(path, symbols, (3, mbps, 3, 50, 64, 0x100 + node, 0x55))
             for file in (path, elf) if args.elf else (path,):
-                copyfile(file, args.output / file.name)
+                copyfile(file, args.output / path.parent.name / file.name)
             return size, path.read_bytes()
 
-        images = list(pool.map(image, range(1, 41)))
-    if len({data for _, data in images}) != 40:
+        for mbps in (2, 5, 8):
+            (work / f'{mbps}mbps').mkdir()
+            (args.output / f'{mbps}mbps').mkdir(exist_ok=True)
+        images = list(pool.map(image, [(mbps, node) for mbps in (2, 5, 8) for node in range(1, 41)]))
+    if len({data for _, data in images}) != 120:
         raise ValueError('Two boards have the same image')
-    print(f'PASS 40 images, {images[0][0]} bytes, N01 = 0x101 ... N40 = 0x128: {args.output}')
+    print(f'PASS 120 images of about {images[0][0]} bytes, 2, 5 and 8 Mbit/s, N01 = 0x101 ... N40 = 0x128: {args.output}')
 
 
 if __name__ == '__main__':

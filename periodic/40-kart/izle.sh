@@ -1,17 +1,8 @@
 #!/bin/bash
 # ST-LINK'in takılı olduğu kartın hangi kartlardan veri aldığını gösterir.
 # Karta bir şey yazmaz. "bash izle.sh 5" beş ölçümden sonra durur.
-echo "Program aranıyor, biraz bekleyin..."
-P="$(find / -type f -name STM32_Programmer_CLI 2>/dev/null | head -1)"
-[ -z "$P" ] && echo "Yükleme programı (STM32_Programmer_CLI) bulunamadı." && exit 1
-
-oku() { # 196 sayı: bkz. nodes.h, NodeBox
-  s=($("$P" -c port=SWD mode=HOTPLUG -r32 0x38000000 784 </dev/null 2>&1 |
-    grep -iE '0x38000[0-3][0-9a-f]0 *:' | sed 's/.*://' | grep -oE '[0-9A-Fa-f]{8}'))
-  [ ${#s[@]} -eq 196 ] || return 1
-  local i
-  for i in {0..195}; do s[i]=$((16#${s[i]})); done
-}
+. "$(dirname "$0")/ortak.sh"
+programi_bul
 
 liste() { # numaraları N01-N05 N07 biçiminde yazar
   local ilk= son= n metin=
@@ -58,12 +49,15 @@ kanal() { # $1: 1 veya 2
   elif [ $hiz -gt 0 ]; then echo "Gönderme: saniyede $hiz mesaj basıyor, alan kart var. Toplam bastığı: ${s[t + 2]}"
   elif [ ${s[t]} -eq 4 ] || [ ${s[t + 12]} -gt ${e[t + 12]} ]; then echo "Gönderme: Bus-off oluyor, yeniden deniyor."
   else echo "Gönderme: basmaya çalışıyor, alan kart YOK."; fi
+  gecikme $1
   # Bu kartın kendi hataları. Artı işaretli sayı, son ölçümden beri olandır.
-  echo "Hat sağlığı: Bus-off ${s[t + 12]} (+$((s[t + 12] - e[t + 12]))), atlanan ${s[t + 4]} (+$((s[t + 4] - e[t + 4]))), TEC ${s[t + 8]}, REC ${s[t + 9]}, son hata ${hatalar[s[t + 10] & 7]} / ${hatalar[s[t + 11] & 7]}"
+  echo "Hat sağlığı: Bus-off ${s[t + 12]} (+$((s[t + 12] - e[t + 12]))), atlanan ${s[t + 4]} (+$((s[t + 4] - e[t + 4]))), TEC ${s[t + 8]}, REC ${s[t + 9]}, hat hatası ${s[212 + $1]} (+$((s[212 + $1] - e[212 + $1]))), son hata ${hatalar[s[t + 10] & 7]} / ${hatalar[s[t + 11] & 7]}"
   if [ ${#gelen[@]} -eq 0 ]; then echo "VERİ GELEN KART YOK."
+    [ ${s[212 + $1]} -gt ${e[212 + $1]} ] && echo "Hattan bozuk paket geliyor. Bütün kartlara aynı hızın dosyası yüklendi mi?"
   else
     echo "VERİ GELEN KARTLAR (${#gelen[@]}): $(liste "${gelen[@]}")"
-    echo "TOPLAM GELEN FRAME: ${s[t + 5]}"
+    n=$(toplam_kayip $1)
+    echo "TOPLAM GELEN FRAME: ${s[t + 5]}   TOPLAM KAYIP: $n ($(yuzde $n $((s[t + 5] + n))))"
     for n in "${gelen[@]}"; do
       fark=$((s[dogru + n - 1] - e[dogru + n - 1]))
       printf '  N%02d 0x%03X %3d/sn toplam %-9d kayıp %-6d' $n $((0x100 + n)) $(((fark * 1000 + sure / 2) / sure)) ${s[dogru + n - 1]} ${s[kayip + n - 1]}
@@ -78,35 +72,12 @@ kanal() { # $1: 1 veya 2
   [ $((s[t + 6] + s[t + 7])) -gt 0 ] && echo "Bozuk mesaj: ${s[t + 6]}, taşma: ${s[t + 7]}"
 }
 
-yaz() { [ -t 1 ] && printf '\033[H\033[2J'; echo "$1"; }
-
-e=()
 for ((tur = 0; ${1:-0} == 0 || tur <= ${1:-0}; ++tur)); do
   [ $tur -gt 0 ] && sleep 1
-  if ! oku; then
-    yaz "KART OKUNAMADI. Kartın gücüne ve ST-LINK'e bakın, Chrome ile CubeIDE'yi kapatın. Yeniden deniyorum..."
-    e=(); continue
-  fi
-  if [ ${s[0]} -ne $((0x3034504E)) ] || [ ${s[1]} -lt 1 ] || [ ${s[1]} -gt 40 ]; then
-    yaz "Bu kartta 40-kart yazılımı yok. Önce yukle.sh ile yükleyin."
-    e=(); continue
-  fi
-  ad=$(printf 'N%02d' ${s[1]})
-  if [ ${s[4]} -eq 2 ] && [ ${s[100]} -eq 2 ]; then
-    yaz "$ad: KART DURMUŞ, kristal hatası."
-    e=(); continue
-  fi
-  if [ ${#e[@]} -eq 0 ] || [ ${e[1]} -ne ${s[1]} ] || [ ${s[2]} -lt ${e[2]} ]; then
-    yaz "$ad bulundu, mesajlar sayılıyor..."
-    e=("${s[@]}"); continue
-  fi
-  sure=$((s[2] - e[2]))
-  if [ $sure -eq 0 ]; then
-    yaz "$ad: KART ÇALIŞMIYOR veya içinde başka bir yazılım var. Gücü kapatıp açın."
-    continue
-  fi
+  olc oku_kutu || continue
   metin=$(echo "===== $ad KARTINA BAĞLISINIZ (gönderdiği ID: $(printf '0x%03X' $((0x100 + s[1])))) ====="
-    echo "Kart $((s[2] / 1000)) saniyedir açık."
+    echo "Kart $((s[2] / 1000)) saniyedir açık, sayaçlar $(((s[2] - s[200]) / 1000)) saniyedir sayıyor."
+    ayarlar
     kanal 2; kanal 1
     echo
     echo "ST-LINK'i başka karta takarsanız o kart görünür. Durdurmak için Ctrl+C.")

@@ -20,6 +20,7 @@ typedef struct {
     PeriodicSchedule schedule;
     uint32_t pending, paused_us, counter;
     uint32_t next[NODE_COUNT];
+    uint32_t burst, told_us; /* order: repeats left at a short interval, last time on the bus */
 } Port;
 
 static Port ports[2] = {
@@ -29,9 +30,11 @@ static Port ports[2] = {
      .stb_port = CAN2_STB_GPIO_Port, .stb_pin = CAN2_STB_Pin},
 };
 
+static uint32_t asked; /* order received or requested, not applied yet */
+
 /* Channels (both), data Mbit/s, role (both), Hz, bytes, ID, pattern. */
 const uint32_t periodic_settings[7] = {
-    3, 2, 3, NODE_HZ, 64, NODE_BASE_ID + NODE_NUMBER - 1u, NODE_PATTERN
+    3, NODE_MBPS, 3, NODE_HZ, 64, NODE_BASE_ID + NODE_NUMBER - 1u, NODE_PATTERN
 };
 
 static uint32_t last_ms_us;
@@ -175,6 +178,34 @@ static void wake_transceiver(Port *p)
     (void)wait_rx(p, 2, 100, &took);
 }
 
+static bool valid(uint32_t order)
+{
+    const uint32_t sample = order >> 8 & 0xFFu, offset = order & 0xFFu;
+    return (!sample || (sample >= 50u && sample <= 95u)) &&
+           (!offset || (offset >= 20u && offset <= 150u));
+}
+
+/* Percent of a data bit to quanta. */
+static void choose(uint32_t sample, uint32_t offset)
+{
+    uint32_t before = sample ? (sample * DATA_TQ + 50u) / 100u : DATA_BEFORE;
+    if (before > DATA_TQ - 1u) before = DATA_TQ - 1u;
+    box->sample = sample;
+    box->offset = offset;
+    box->data[0] = DATA_PRESCALER;
+    box->data[1] = before - 1u;
+    box->data[2] = box->data[3] = DATA_TQ - before;
+    box->tdco = offset ? (offset * DATA_TQ * DATA_PRESCALER + 50u) / 100u
+                       : (before - 1u) * DATA_PRESCALER;
+}
+
+/* While the controller is stopped. */
+static bool delay_compensation(Port *p)
+{
+    return HAL_FDCAN_ConfigTxDelayCompensation(p->can, box->tdco, 0) == HAL_OK &&
+           HAL_FDCAN_EnableTxDelayCompensation(p->can) == HAL_OK;
+}
+
 static bool configure(Port *p)
 {
     FDCAN_InitTypeDef *cfg = &p->can->Init;
@@ -189,10 +220,10 @@ static bool configure(Port *p)
     cfg->NominalTimeSeg1 = 15;
     cfg->NominalTimeSeg2 = 4;
     cfg->NominalSyncJumpWidth = 4;
-    cfg->DataPrescaler = 2;    /* 2 Mbit/s */
-    cfg->DataTimeSeg1 = 15;
-    cfg->DataTimeSeg2 = 4;
-    cfg->DataSyncJumpWidth = 4;
+    cfg->DataPrescaler = box->data[0];
+    cfg->DataTimeSeg1 = box->data[1];
+    cfg->DataTimeSeg2 = box->data[2];
+    cfg->DataSyncJumpWidth = box->data[3];
     cfg->MessageRAMOffset = p == ports ? 0u : 1280u;
     cfg->StdFiltersNbr = 1;
     cfg->ExtFiltersNbr = 0;
@@ -202,28 +233,33 @@ static bool configure(Port *p)
     cfg->RxBuffersNbr = 0;
     cfg->TxEventsNbr = 0;
     cfg->TxBuffersNbr = 0;
-    cfg->TxFifoQueueElmtsNbr = 1;
-    cfg->TxFifoQueueMode = FDCAN_TX_FIFO_OPERATION;
+    /* One frame and one order. In a queue the order goes first, even while
+     * the frame is being repeated without success. */
+    cfg->TxFifoQueueElmtsNbr = 2;
+    cfg->TxFifoQueueMode = FDCAN_TX_QUEUE_OPERATION;
     cfg->TxElmtSize = FDCAN_DATA_BYTES_64;
     MODIFY_REG(p->pins->OSPEEDR, 3u << (2u * p->tx), GPIO_SPEED_FREQ_HIGH << (2u * p->tx));
 
     const FDCAN_FilterTypeDef filter = {
         .IdType = FDCAN_STANDARD_ID, .FilterIndex = 0, .FilterType = FDCAN_FILTER_RANGE,
         .FilterConfig = FDCAN_FILTER_TO_RXFIFO0,
-        .FilterID1 = NODE_BASE_ID, .FilterID2 = NODE_BASE_ID + NODE_COUNT - 1u
+        .FilterID1 = ORDER_BASE_ID, .FilterID2 = NODE_BASE_ID + NODE_COUNT - 1u
     };
     return HAL_FDCAN_Init(p->can) == HAL_OK &&
         HAL_FDCAN_ConfigGlobalFilter(p->can, FDCAN_REJECT, FDCAN_REJECT,
                                      FDCAN_REJECT_REMOTE, FDCAN_REJECT_REMOTE) == HAL_OK &&
         HAL_FDCAN_ConfigFilter(p->can, (FDCAN_FilterTypeDef *)&filter) == HAL_OK &&
-        HAL_FDCAN_ConfigTxDelayCompensation(p->can, cfg->DataTimeSeg1 * cfg->DataPrescaler, 0) == HAL_OK &&
-        HAL_FDCAN_EnableTxDelayCompensation(p->can) == HAL_OK &&
-        HAL_FDCAN_Start(p->can) == HAL_OK;
+        delay_compensation(p) && HAL_FDCAN_Start(p->can) == HAL_OK;
 }
 
 void periodic_init(void)
 {
     const bool ready = HAL_RCCEx_GetPeriphCLKFreq(RCC_PERIPHCLK_FDCAN) == 80000000u;
+    box->mbps = NODE_MBPS;
+    box->nominal[0] = 8;
+    box->nominal[1] = 15;
+    box->nominal[2] = box->nominal[3] = 4;
+    choose(0, 0);
     for (Port *p = ports; p < ports + 2; ++p) {
         if (!ready || p->can->State != HAL_FDCAN_STATE_READY) {
             p->st->state = PERIODIC_CLOCK_ERROR;
@@ -286,6 +322,15 @@ static void receive(Port *p)
             p->st->state = PERIODIC_IO_ERROR;
             return;
         }
+        if (rx.Identifier < NODE_BASE_ID) {
+            uint32_t order;
+            memcpy(&order, data, 4);
+            if (rx.DataLength != FDCAN_DLC_BYTES_6 || data[4] != NODE_MBPS || data[5] != REQUEST_KEY ||
+                !valid(order)) continue;
+            if (order > box->order && order > asked) asked = order;
+            else if (order == box->order) p->told_us = TIM2->CNT; /* another board does it */
+            continue;
+        }
         ++p->st->received;
         const uint32_t from = rx.Identifier - NODE_BASE_ID;
         unsigned k = 4;
@@ -326,6 +371,9 @@ static void poll(Port *p)
     const uint32_t psr = reg->PSR, ecr = reg->ECR;
     const uint32_t lec = psr & FDCAN_PSR_LEC;
     const uint32_t dlec = (psr & FDCAN_PSR_DLEC) >> FDCAN_PSR_DLEC_Pos;
+    const uint32_t tdcv = (psr & FDCAN_PSR_TDCV) >> FDCAN_PSR_TDCV_Pos;
+    if (tdcv) box->tdcv[p - ports] = tdcv;
+    box->errors[p - ports] += (ecr & FDCAN_ECR_CEL) >> FDCAN_ECR_CEL_Pos; /* cleared by reading */
     if (lec && lec != 7u) st->lec = lec;
     if (dlec && dlec != 7u) st->dlec = dlec;
     st->tec = ecr & FDCAN_ECR_TEC;
@@ -340,6 +388,62 @@ static void poll(Port *p)
     transmit(p, now);
 }
 
+/* New data timing on both channels, and all counters from zero. */
+static void apply(uint32_t order)
+{
+    choose(order >> 8 & 0xFFu, order & 0xFFu);
+    box->order = order;
+    for (Port *p = ports; p < ports + 2; ++p) {
+        volatile NodePort *st = p->st;
+        if (st->state != PERIODIC_ACTIVE && st->state != PERIODIC_BUS_OFF) continue;
+        /* Stopping drops the waiting frame. Its number is used again. */
+        if (p->pending) --p->counter;
+        p->pending = 0;
+        if (HAL_FDCAN_Stop(p->can) != HAL_OK) {
+            st->state = PERIODIC_IO_ERROR;
+            continue;
+        }
+        MODIFY_REG(p->can->Instance->DBTP,
+                   FDCAN_DBTP_DSJW | FDCAN_DBTP_DTSEG2 | FDCAN_DBTP_DTSEG1 | FDCAN_DBTP_DBRP,
+                   (box->data[3] - 1u) << FDCAN_DBTP_DSJW_Pos |
+                   (box->data[2] - 1u) << FDCAN_DBTP_DTSEG2_Pos |
+                   (box->data[1] - 1u) << FDCAN_DBTP_DTSEG1_Pos |
+                   (box->data[0] - 1u) << FDCAN_DBTP_DBRP_Pos);
+        const bool started = delay_compensation(p) && HAL_FDCAN_Start(p->can) == HAL_OK;
+        const uint32_t pins = st->pins, release = st->release_us, level = st->stb_level;
+        for (uint32_t i = 0; i < sizeof(NodePort) / 4u; ++i) ((volatile uint32_t *)st)[i] = 0;
+        st->pins = pins;
+        st->release_us = release;
+        st->stb_level = level;
+        box->tdcv[p - ports] = box->errors[p - ports] = 0;
+        st->state = !started ? PERIODIC_IO_ERROR
+                  : p->can->Instance->PSR & FDCAN_PSR_BO ? PERIODIC_BUS_OFF : PERIODIC_ACTIVE;
+    }
+    box->counting_ms = box->uptime_ms;
+}
+
+/* Orders travel at the nominal rate, so they arrive whatever the data timing
+ * is. The board with the lowest number keeps repeating the order for boards
+ * that are switched on later. The next one takes over when it is gone. */
+static void pass_on(Port *p, uint32_t now)
+{
+    if (!box->order || p->st->state != PERIODIC_ACTIVE ||
+        now - p->told_us < (p->burst ? 20000u : 500000u + 20000u * NODE_NUMBER)) return;
+    p->told_us = now;
+    if (p->burst) --p->burst;
+    if (p->can->Instance->TXBRP & ~p->pending) return; /* the last one still waits */
+    const FDCAN_TxHeaderTypeDef header = {
+        .Identifier = ORDER_BASE_ID + NODE_NUMBER - 1u, .IdType = FDCAN_STANDARD_ID,
+        .TxFrameType = FDCAN_DATA_FRAME, .DataLength = FDCAN_DLC_BYTES_6,
+        .ErrorStateIndicator = FDCAN_ESI_ACTIVE, .BitRateSwitch = FDCAN_BRS_OFF,
+        .FDFormat = FDCAN_CLASSIC_CAN, .TxEventFifoControl = FDCAN_NO_TX_EVENTS
+    };
+    const uint32_t order = box->order;
+    uint8_t data[8] = {0, 0, 0, 0, NODE_MBPS, REQUEST_KEY};
+    memcpy(data, &order, 4);
+    (void)HAL_FDCAN_AddMessageToTxFifoQ(p->can, (FDCAN_TxHeaderTypeDef *)&header, data);
+}
+
 void periodic_poll(void)
 {
     const uint32_t ms = (TIM2->CNT - last_ms_us) / 1000u;
@@ -347,4 +451,16 @@ void periodic_poll(void)
     box->uptime_ms += ms;
     poll(&ports[0]);
     poll(&ports[1]);
+    const uint32_t request = box->request;
+    if (request) {
+        box->request = 0;
+        if (request >> 24 == REQUEST_KEY && valid(request)) {
+            asked = ((box->order >> 16) + 1u) << 16 | (request & 0xFFFFu);
+            ports[0].burst = ports[1].burst = 10;
+        }
+    }
+    if (asked) apply(asked);
+    asked = 0;
+    pass_on(&ports[0], TIM2->CNT);
+    pass_on(&ports[1], TIM2->CNT);
 }
