@@ -133,12 +133,17 @@ class Wiring:
         for route in (1, 2):
             self.port(board, route)
 
+    @staticmethod
+    def link(board):
+        """A SCAN of N01 on FDCAN1, straight into the message RAM."""
+        frame = (0x40000060).to_bytes(4, 'little') + (0x002B0000).to_bytes(4, 'little') + \
+            bytes([1, 0, 0, 0, 0, 0, 1, 1]) + bytes(56)
+        board.cpu.mem_write(0x4000AC00, frame)
+        board.write(0x4000A0A4, 1)
+
     def port(self, board, route):
         can, ram = 0x4000A000 + (route-1) * 0x400, 0x4000AC00 + (route-1) * 0x1400
         board.write(can + 0xC4, 8)
-        # The RX pin of a bus at rest: PD0 or PB12.
-        pin = (0x58020C10, 1) if route == 1 else (0x58020410, 1 << 12)
-        board.write(pin[0], board.read(pin[0]) | pin[1])
 
         def transmit(*_):
             data = bytes(board.cpu.mem_read(ram + 0xD80, 72))
@@ -181,6 +186,37 @@ class Wiring:
         for offset, fn in [(0xD0, transmit), (0xA8, acknowledge), (0x18, control),
                            (0xD4, lambda *_: board.write(can + 0xCC, 0))]:
             board.cpu.hook_add(UC_HOOK_MEM_WRITE, fn, begin=can + offset, end=can + offset + 3)
+
+
+class Pins:
+    """GPIO levels as the ST-LINK reads them. The CPU model has none."""
+    A, B, D = 0x58020000, 0x58020400, 0x58020C00
+
+    def __init__(self):
+        self.rx = {1: 'bus', 2: 'bus'}  # bus at rest, low or open
+        self.stb = {1: 0, 2: 0}         # extra level forced from outside
+
+    def read(self, board, address):
+        port, offset = address & ~0x3FF, address & 0x3FF
+        if offset not in (0x10, 0x14):
+            return board.read(address)
+        def output(at, pin):  # last write to BSRR
+            return board.read(at + 0x18) >> pin & 1
+        level = {self.B: output(self.B, 9) << 9, self.A: output(self.A, 3) << 3, self.D: 0}[port]
+        if offset == 0x14:
+            return level
+        level |= {self.B: self.stb[1] << 9, self.A: self.stb[2] << 3, self.D: 0}[port]
+        for route, at, pin in ((1, self.D, 0), (2, self.B, 12)):
+            if at == port:
+                pull = board.read(port + 0x0C) >> (2 * pin) & 3
+                high = {'bus': 1, 'low': 0, 'open': int(pull != 2)}[self.rx[route]]
+                level |= high << pin | 1 << (pin + 1)  # TX rests at 1
+        return level
+
+    def write(self, board, address, value):
+        pin = {self.D + 0x0C: 0, self.B + 0x0C: 12}[address]
+        assert not (board.read(address) ^ value) & ~(3 << (2 * pin)), 'pull of another pin changed'
+        board.write(address, value)
 
 
 class Network:

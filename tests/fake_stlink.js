@@ -120,15 +120,17 @@ class FakeStlink {
     this.must(b[1] === 7 || b[1] === 8, 'debug command ' + b[1]);
     this.must(!(address & 3) && !(length & 3) && length, 'alignment');
     this.must((address & 1023) + length <= 1024, 'crosses 1 KiB');
-    // Reads may also look at the CAN controllers and the inputs of port B and D.
-    const port = [0x40, 0x44, 0xd8].some((r) => address === 0x4000a000 + r || address === 0x4000a400 + r) ||
-      address === 0x58020c10 || address === 0x58020410;
-    this.must((address >= 0x38000000 && address + length <= 0x38010000) || (b[1] === 7 && port && length === 4),
+    // Single registers of both CAN controllers and of GPIO A, B and D. The
+    // only register that may be written is the pull of the port with RX.
+    const pull = address === 0x58020c0c || address === 0x5802040c;
+    const register = length === 4 && ((address >= 0x4000a000 && address < 0x4000a800) ||
+      (address >= 0x58020000 && address < 0x58021000));
+    this.must((address >= 0x38000000 && address + length <= 0x38010000) || (register && (b[1] === 7 || pull)),
       'outside SRAM4');
     this.must(b.slice(8).every((x) => !x), 'AP number');
     if (b[1] === 8) {
       const host = address >= 0x38000040 && address + length <= 0x38000480;
-      this.must(host, 'write outside host area');
+      this.must(host || pull, 'write outside host area');
       this.expect = { address, length };
     } else {
       const data = this.access() ? await this.read(address, length) : new Uint8Array(length);

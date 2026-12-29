@@ -293,6 +293,7 @@ header button:hover:not(:disabled) {
   background: #fff2f4;
 }
 #scan,
+#probe,
 #export {
   font-size: 12.5px;
   padding: 0 9px;
@@ -1389,7 +1390,8 @@ dialog::backdrop {
   #port span,
   .actions .divider,
   #export i,
-  #scan i {
+  #scan i,
+  #probe i {
     display: none;
   }
   .toolbar {
@@ -1450,6 +1452,7 @@ dialog::backdrop {
   }
   .actions button,
   #scan,
+  #probe,
   #export {
     padding: 0 6px;
     min-height: 30px;
@@ -1558,6 +1561,7 @@ dialog::backdrop {
     padding: 0 4px;
   }
   #scan,
+  #probe,
   #export {
     padding: 0 4px;
   }
@@ -1766,6 +1770,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
             <button id="stop" class="btn" disabled><i data-icon="stop"></i>Durdur</button>
             <span class="divider"></span>
             <button id="scan" class="plain"><i data-icon="scan"></i>Ağı tara</button>
+            <button id="probe" class="plain" hidden><i data-icon="pulse"></i>Hat testi</button>
             <button id="export" class="plain" disabled><i data-icon="export"></i>Sonucu indir</button>
           </div>
           <div class="right run-status">
@@ -2121,7 +2126,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     </main>
     <footer>
       <span id="footerMode">Sanal ağ · Fiziksel ölçüm yapılmıyor</span><span id="channel"></span
-      ><span class="right">CAN FD · 29 bit</span><span>Nominal 500 kbit/s</span><span>v3.3.1</span>
+      ><span class="right">CAN FD · 29 bit</span><span>Nominal 500 kbit/s</span><span>v3.3.2</span>
     </footer>
     <dialog id="dialog">
       <div class="pane-title">
@@ -2830,6 +2835,7 @@ class StlinkPort {
   constructor(device) {
     this.probe = new StlinkProbe(device);
     this.pending = [];
+    this.tasks = [];
     this.lost = 0;
     this.onFrame = null;
   }
@@ -2864,28 +2870,118 @@ class StlinkPort {
     const b = await this.probe.read(address, 4);
     return new DataView(b.buffer).getUint32(0, true);
   }
-  // Reads the CAN controller of a board without changing anything on it.
-  async portReport(route) {
+  // Looks at the pins and the CAN controller of one bus. The only write is the
+  // weak internal pull of the RX pin, for a few milliseconds.
+  async inspect(route) {
     const can = 0x4000a000 + (route - 1) * 0x400;
-    const errors = await this.register(can + 0x40),
-      tec = errors & 255,
-      rec = (errors >>> 8) & 127;
-    const count = ' (TEC ' + tec + ' / REC ' + rec + ')';
-    // PD0 and PB12. A bus at rest reads 1.
-    let idle = false;
-    for (let i = 0; i < 8 && !idle; ++i)
-      idle = !!((await this.register(route === 1 ? 0x58020c10 : 0x58020410)) & (route === 1 ? 1 : 1 << 12));
-    if (!idle)
-      return 'alıcı ucu sürekli 0. Alıcı-verici beslemesini, seçiciyi ve CAN_H–CAN_L kısa devresini kontrol edin.';
-    if ((await this.register(can + 0x44)) & 128)
-      return 'Bus-Off. Kart kendi sinyalini okuyamıyor. Seçiciyi, alıcı-vericiyi ve 120 Ω dirençleri kontrol edin.';
-    if (await this.register(can + 0xd8)) return 'N01’i duyuyor ve cevabı hatta onaylanıyor' + count + '.';
-    if (tec) return 'N01’i duyuyor ama cevabını kimse onaylamıyor' + count + '.';
-    if (rec) return 'bozuk sinyal duyuyor' + count + '. 120 Ω dirençleri ve CAN_H / CAN_L yönünü kontrol edin.';
+    // PD0, PD1 and PB9 for FDCAN1. PB12, PB13 and PA3 for FDCAN2.
+    const port = route === 1 ? 0x58020c00 : 0x58020400,
+      rx = route === 1 ? 0 : 12,
+      stbPort = route === 1 ? 0x58020400 : 0x58020000,
+      stb = route === 1 ? 9 : 3;
+    const level = async () => {
+      let high = 0;
+      for (let i = 0; i < 8; ++i) high += ((await this.register(port + 0x10)) >>> rx) & 1;
+      return high;
+    };
+    const r = {
+      route,
+      high: await level(),
+      cccr: await this.register(can + 0x18),
+      errors: await this.register(can + 0x40),
+      status: await this.register(can + 0x44),
+      waiting: await this.register(can + 0xcc),
+      sent: await this.register(can + 0xd8),
+      moder: await this.register(port),
+      af: await this.register(port + (route === 1 ? 0x20 : 0x24)),
+      txHigh: ((await this.register(port + 0x10)) >>> (rx + 1)) & 1,
+      stbSet: ((await this.register(stbPort + 0x14)) >>> stb) & 1,
+      stbPin: ((await this.register(stbPort + 0x10)) >>> stb) & 1,
+    };
+    r.tec = r.errors & 255;
+    r.rec = (r.errors >>> 8) & 127;
+    // A pin that follows a 40 kOhm pull is not driven by any transceiver.
+    const pull = await this.register(port + 0x0c),
+      field = 3 << (2 * rx);
+    try {
+      await this.probe.store(port + 0x0c, words(((pull & ~field) | (1 << (2 * rx))) >>> 0));
+      r.up = await level();
+      await this.probe.store(port + 0x0c, words(((pull & ~field) | (2 << (2 * rx))) >>> 0));
+      r.down = await level();
+    } finally {
+      await this.probe.store(port + 0x0c, words(pull));
+    }
+    r.floating = r.up === 8 && r.down === 0;
+    r.low = !r.floating && !r.high && !r.up;
+    r.code = [
+      route, r.high, r.up, r.down, r.txHigh, r.stbSet, r.stbPin,
+      ...[r.cccr, r.errors, r.status, r.waiting, r.sent, r.moder, r.af].map((x) => x.toString(16)),
+    ].join('-').toUpperCase();
+    return r;
+  }
+  // Faults that keep any board off the bus, in the order of the signal path.
+  static wiring(r) {
+    if (r.stbSet) return 'yazılım alıcı-vericiyi uykuda tutuyor. Bu bir yazılım sorunudur.';
+    if (r.stbPin) return 'STB ucu 0’a inmiyor, alıcı-verici uykuda kalıyor. STB hattını kontrol edin.';
+    if (r.floating)
+      return 'işlemcinin alıcı ucu (' + (r.route === 1 ? 'PD0' : 'PB12') +
+        ') boşta, alıcı-vericiye bağlı değil. Seçici MCP2518FD tarafında olabilir.';
+    if (r.low)
+      return 'alıcı-verici hattı sürekli dolu gösteriyor. Çipin VCC beslemesini, CAN_H–CAN_L kısa devresini ve hatta takılı diğer kartları kontrol edin.';
+    if (!r.txHigh && !r.waiting) return 'işlemcinin gönderme ucu sürekli 0. Uçtaki kısa devreyi kontrol edin.';
+    if (r.off || r.status & 128)
+      return 'Bus-Off. Alıcı-verici cevap veriyor ama kart kendi sinyalini okuyamıyor. 120 Ω dirençleri ve gönderme ucunu kontrol edin.';
+    return '';
+  }
+  async portReport(route) {
+    const r = await this.inspect(route);
+    // The board restarts a controller within a second of its Bus-Off, which
+    // clears the counters. Watch it over two of its status messages.
+    const can = 0x4000a000 + (route - 1) * 0x400;
+    for (let i = 0; i < 12; ++i) {
+      const errors = await this.register(can + 0x40);
+      r.off ||= !!((await this.register(can + 0x44)) & 128);
+      r.tec = Math.max(r.tec, errors & 255);
+      r.rec = Math.max(r.rec, (errors >>> 8) & 127);
+      await pause(100);
+    }
+    const count = ' (TEC ' + r.tec + ' / REC ' + r.rec + ')';
+    const trouble = StlinkPort.wiring(r);
+    if (trouble) return trouble;
+    // TXBTO keeps older successes. A high TEC means that the last ones failed.
+    if (r.sent && r.tec < 96) return 'N01’i duyuyor ve cevabı hatta onaylanıyor' + count + '.';
+    if (r.tec) return 'N01’i duyuyor ama cevabını kimse onaylamıyor' + count + '.';
+    if (r.rec) return 'bozuk sinyal duyuyor' + count + '. 120 Ω dirençleri ve CAN_H / CAN_L yönünü kontrol edin.';
     return (
       'N01’den hiçbir şey duymadı' +
       count +
       '. Bu kanalı taradıysanız kartın seçicisini ve CAN bağlantısını kontrol edin.'
+    );
+  }
+  // The same for N01, which has just tried to send a scan. Runs between two
+  // steps of the session, since the probe takes one command at a time.
+  // off: N01 has reported a Bus-Off since its last successful frame.
+  report(route, off) {
+    return new Promise((done, fail) =>
+      this.tasks.push(async () => {
+        try {
+          const r = await this.inspect(route),
+            count = ' (TEC ' + r.tec + ' / REC ' + r.rec + ')';
+          r.off = off;
+          const text =
+            StlinkPort.wiring(r) ||
+            (r.sent && r.tec < 96
+              ? 'N01’in mesajı hatta onaylandı' + count + '. N01’in CAN yolu çalışıyor.'
+              : r.tec
+                ? 'N01 gönderiyor ama hiçbir kart onaylamıyor' + count + '. N01’in uçları sağlam görünüyor, diğer karta bakın.'
+                : r.rec
+                  ? 'N01 bozuk sinyal duyuyor' + count + '. 120 Ω dirençleri ve CAN_H / CAN_L yönünü kontrol edin.'
+                  : 'N01’in uçları sağlam görünüyor ama mesaj gönderilmemiş' + count + '. Sorun yazılımda olabilir, tanı kodunu gönderin.');
+          done({ text, code: r.code + (off ? '-OFF' : '') });
+        } catch (e) {
+          fail(e);
+        }
+      }),
     );
   }
   // ST-LINK is on another board. Say how that board is doing.
@@ -3016,6 +3112,8 @@ class StlinkPort {
       }
       busy = true;
     }
+    const task = this.tasks.shift();
+    if (task) await task();
     busy = (await this.frames(h.tracePut)) || busy;
     const trouble = StlinkPort.fault(h.state);
     if (trouble && !ready) throw new Error(trouble);
@@ -3766,10 +3864,10 @@ $('downloadTrace').onclick = () => {
     'CAN-FD-izleme.csv',
   );
 };
-async function copyText(text) {
+async function copyText(text, done = 'HEX verisi kopyalandı.') {
   try {
     await navigator.clipboard.writeText(text);
-    toast('HEX verisi kopyalandı.');
+    toast(done);
   } catch {
     toast('Kopyalama izni kapalı. Metni seçip Ctrl+C kullanın.');
   }
@@ -3965,6 +4063,34 @@ function scan() {
   scanUntil = clock() + 900;
   paint();
 }
+// Reads the pins of N01 through the ST-LINK. This separates a fault on the
+// board from one in the software, which the counters alone cannot do.
+async function lineTest() {
+  const link = serial,
+    list = used();
+  if (!wireTrace() || !link.gateway || busy()) return;
+  modal('Hat testi · N01', '<p id="probeText" class="lines">Ölçülüyor…</p><button class="btn" id="probeCopy" hidden>Sonucu kopyala</button>');
+  const lines = [];
+  for (const l of list) {
+    // Give the board something to send, then look at what became of it.
+    l.bench.command(OP.SCAN, { route: l.route });
+    await pause(300);
+    try {
+      const off = !!l.bench.visible(link.gateway.id)?.off;
+      const r = await limit(link.port.report(l.route, off), 4000, 'ST-LINK yanıt vermedi.');
+      lines.push(busName(l.route) + ': ' + r.text + '\nTanı kodu: ' + r.code);
+    } catch (e) {
+      lines.push(busName(l.route) + ': ölçülemedi. ' + e.message);
+    }
+  }
+  const text = lines.join('\n\n');
+  lines.forEach((x) => log('Hat testi · ' + x.replace('\n', ' · ')));
+  if (!$('probeText')) return;
+  set('probeText', text);
+  show('probeCopy', true);
+  $('probeCopy').onclick = () => copyText(text, 'Hat testi sonucu kopyalandı.');
+}
+$('probe').onclick = lineTest;
 $('scan').onclick = () => {
   changeSettings();
   scan();
@@ -4650,7 +4776,7 @@ function lonely(l) {
     ? ' N01 gönderiyor ama hiçbir kart duymuyor (TEC ' +
         g.tec +
         '). Diğer kartın beslemesini, seçicisini ve CAN_H / CAN_L bağlantısını kontrol edin.'
-    : ' N01 hatta hiç gönderemiyor (TEC 0). N01’in seçicisini ve alıcı-verici beslemesini kontrol edin.';
+    : ' N01 hatta hiç gönderemiyor (TEC 0). Nedeni için Hat testi düğmesine basın.';
 }
 function overall() {
   const list = used(),
@@ -4803,6 +4929,8 @@ function paint() {
   $('port').disabled = $('swd').disabled = $('fields').disabled = working || connecting;
   $('past').disabled = working;
   $('lab').disabled = $('defaults').disabled = working || connecting || probing;
+  show('probe', wireTrace() && !!serial.gateway);
+  $('probe').disabled = working || connecting;
   $('scan').disabled = working || abortedLink || connecting || probing || !!scanUntil;
   $('shuffle').disabled = readyNodes().length < 2;
   set('channel', list.map((l) => ROUTES[l.route]).join(' + '));

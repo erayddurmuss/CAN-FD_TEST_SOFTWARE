@@ -286,6 +286,7 @@ header button:hover:not(:disabled) {
   background: #fff2f4;
 }
 #scan,
+#probe,
 #export {
   font-size: 12.5px;
   padding: 0 9px;
@@ -1382,7 +1383,8 @@ dialog::backdrop {
   #port span,
   .actions .divider,
   #export i,
-  #scan i {
+  #scan i,
+  #probe i {
     display: none;
   }
   .toolbar {
@@ -1443,6 +1445,7 @@ dialog::backdrop {
   }
   .actions button,
   #scan,
+  #probe,
   #export {
     padding: 0 6px;
     min-height: 30px;
@@ -1551,6 +1554,7 @@ dialog::backdrop {
     padding: 0 4px;
   }
   #scan,
+  #probe,
   #export {
     padding: 0 4px;
   }

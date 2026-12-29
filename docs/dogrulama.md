@@ -18,7 +18,7 @@ Tüm sonuçlar bilgisayarda alınmıştır. Fiziksel kart, gerçek seri adaptör
 | İki kanal aynı testte, gerçek HEX ile 3 ve 40 sanal işlemci | Panelin denetleyicisi ve ST-LINK sürücüsü. FDCAN1 ve FDCAN2 hızlarının 5 farklı eşleşmesi × 3 yön, 15 veri boyunun tamamı, 40 kartla N01 → N03 ve N03 → N05 | Her iki kanalda kayıpsız geçti |
 | Kanal bağımsızlığı, gerçek HEX | Bir kanal baştan kablosuz ve Bus-Off iken diğeri. İki kanal çalışırken birinin kablosunun çekilmesi, geri takılması, kart kapanıp açılması. Aynı sıra iki kanal için de | Diğer kanal 1.500 / 1.500 paketi teslim etti, kart sıfırlama gerekmedi |
 | Hazır panel ile gerçek HEX, uçtan uca | Chromium’da düğmelere basılarak ST-LINK/V2 modeli üzerinden 3 sanal kart. İki kanal birlikte, tek tek, kablosuz ve test sırasında kopan kanal | Geçti |
-| Arıza teşhisi, hazır panel ile gerçek HEX | FDCAN1’de dört yapay arıza: kimse duymuyor, alıcı ucu 0’da takılı, N02’nin cevabı dönmüyor, kablo açık. Ayrıca N02’de kristal arızası. ST-LINK N01’de ve N02’deyken | Panel beşinde de doğru parçayı yazdı |
+| Arıza teşhisi ve Hat testi, hazır panel ile gerçek HEX | FDCAN1’de altı yapay arıza: kimse duymuyor, alıcı ucu 0’da takılı, alıcı ucu boşta, uçlar sağlamken gönderim yok, N02’nin cevabı dönmüyor, kablo açık. Ayrıca STB ucu 1’de takılı ve N02’de kristal arızası. Uç seviyeleri modeldir, gerçek kartta ölçülmedi | Panel sekizinde de doğru parçayı yazdı, uç ayarını geri aldı |
 | İşlemci yükü | En ağır durum: iki kanalda 500 µs aralık, 64 bayt, bir kart her iki yönde | 100.000 çevrimde yaklaşık 18.400 komut |
 | Chromium | Panel, Web Serial yerine bayt akışı, yanlış sorgu yanıtı, kopma, adres listesi, CSV, bozuk HEX, Bus-Off ve geçit kapalıyken tarama | Geçti |
 

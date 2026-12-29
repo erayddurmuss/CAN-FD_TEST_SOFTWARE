@@ -10,24 +10,30 @@ import shutil
 import time
 from playwright.sync_api import sync_playwright, expect
 
-from test_both_channels import Network, ROOT
+from test_both_channels import Network, Pins, ROOT
 
 
 def main(folder, panel, part):
     network = Network(folder, 3)
     boards, start = network.wiring.boards, time.monotonic()
     probe = 0  # The board that carries the ST-LINK.
+    pins = Pins()
 
     def step():
         network.step(int((time.monotonic() - start) * 1e6))
 
     def read(address, length):
         step()
+        if address >= 0x58000000:
+            return list(pins.read(boards[probe], address).to_bytes(4, 'little'))
         return list(boards[probe].cpu.mem_read(address, length))
 
     def write(address, data):
         step()
-        boards[probe].cpu.mem_write(address, bytes(data))
+        if address >= 0x58000000:
+            pins.write(boards[probe], address, int.from_bytes(bytes(data), 'little'))
+        else:
+            boards[probe].cpu.mem_write(address, bytes(data))
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=shutil.which('chromium'))
@@ -128,41 +134,69 @@ def main(folder, panel, part):
             print('PASS each bus alone')
         else:
             # The panel names the part to check. ST-LINK then moves to N02.
-            for fault, plugged, tec, first, second in [
-                    ('deaf', (1, 2), '128 / 0', 'hiçbir kart duymuyor (TEC 128)', 'FDCAN1: N01’den hiçbir şey duymadı'),
-                    ('stuck', (1, 2), '0 / 0', 'hiç gönderemiyor (TEC 0)', 'FDCAN1: alıcı ucu sürekli 0'),
-                    ('mute', (1, 2), '0 / 0', 'bir kart N01’i duyuyor', 'FDCAN1: N01’i duyuyor ama cevabını kimse'),
-                    (None, (2,), None, 'kendi gönderdiği sinyali okuyamıyor', 'FDCAN1: N01’den hiçbir şey duymadı')]:
+            for fault, plugged, rx, first, tested, second in [
+                    ('deaf', (1, 2), 'bus', 'hiçbir kart duymuyor (TEC 128)', 'hiçbir kart onaylamıyor (TEC 128',
+                     'N01’den hiçbir şey duymadı'),
+                    ('stuck', (1, 2), 'low', 'hiç gönderemiyor (TEC 0)', 'hattı sürekli dolu gösteriyor',
+                     'hattı sürekli dolu gösteriyor'),
+                    ('stuck', (1, 2), 'open', 'hiç gönderemiyor (TEC 0)', 'alıcı ucu (PD0) boşta',
+                     'alıcı ucu (PD0) boşta'),
+                    ('stuck', (1, 2), 'bus', 'hiç gönderemiyor (TEC 0)', 'Sorun yazılımda olabilir',
+                     'N01’den hiçbir şey duymadı'),
+                    ('mute', (1, 2), 'bus', 'bir kart N01’i duyuyor', 'mesajı hatta onaylandı',
+                     'N01’i duyuyor ama cevabını kimse'),
+                    (None, (2,), 'bus', 'kendi gönderdiği sinyali okuyamıyor', 'Bus-Off', 'Bus-Off')]:
                 at('route').select_option('1')
-                network.wiring.fault, network.wiring.plugged = fault, plugged
-                for i in range(1, 3):  # power-cycled with the fault present
-                    boards[i] = network.start(i + 1)
-                if fault == 'stuck':
-                    for board in boards:
-                        board.write(0x58020C10, 0)
+                network.wiring.fault, network.wiring.plugged, pins.rx[1] = fault, plugged, rx
+                for i in range(3):  # power-cycled with the fault present
+                    if i:
+                        boards[i] = network.start(i + 1)
+                boards[0].write(0x4000A0D8, 0)
                 at('scan').click()
                 expect(at('alert')).to_contain_text('yanıt vermiyor' if fault else 'Hat hatası')
                 expect(at('alert')).to_contain_text(first)
-                if tec:
-                    expect(at('tec1')).to_have_text(tec)
+                if fault:
+                    expect(at('tec1')).to_have_text('128 / 0' if fault == 'deaf' else '0 / 0')
                 else:
                     expect(at('busOff1')).to_have_text('Evet')
+                at('probe').click()
+                expect(at('probeText')).to_contain_text('Tanı kodu: 1-')
+                expect(at('probeText')).to_contain_text(tested)
+                expect(at('probeText')).not_to_contain_text('FDCAN2')
+                assert not boards[0].read(0x58020C0C) & 3, 'pull left on'
+                at('close').click()
                 at('port').click()
                 expect(at('footerMode')).to_contain_text('Seri port kapalı')
+                expect(at('probe')).to_be_hidden()
+                if not fault:
+                    # N02 once heard N01 and now answers into its open cable.
+                    network.wiring.plugged = (1, 2)
+                    network.wiring.link(boards[1])
+                    network.wiring.plugged = (2,)
                 probe = 1
                 at('swd').click()
                 expect(at('linkError')).to_contain_text('ST-LINK N02 kartına bağlı')
                 expect(at('linkError')).to_contain_text('N02 yazılımı ve kristali çalışıyor')
-                expect(at('linkError')).to_contain_text(second)
+                expect(at('linkError')).to_contain_text(
+                    'FDCAN1: ' + second if second[0] in 'NB' else second)
                 at('close').click()
                 probe = 0
-                network.wiring.fault, network.wiring.plugged = None, (1, 2)
-                for board in boards:
-                    board.write(0x58020C10, 1)
+                network.wiring.fault, network.wiring.plugged, pins.rx[1] = None, (1, 2), 'bus'
                 boards[1] = network.start(2)
                 at('swd').click()
                 expect(at('online')).to_have_text('FDCAN1 3/3 · FDCAN2 3/3')
-                print(f'PASS fault {fault or "open cable"}: explained on N01 and on N02, repaired')
+                print(f'PASS fault {fault or "open cable"}, RX {rx}: explained on N01 and on N02, repaired')
+            at('probe').click()
+            expect(at('probeText')).to_contain_text('FDCAN2: N01’in mesajı hatta onaylandı')
+            at('close').click()
+            pins.stb[1] = 1
+            at('probe').click()
+            expect(at('probeText')).to_contain_text('STB ucu 0’a inmiyor')
+            at('close').click()
+            pins.stb[1] = 0
+            start_test(1, 2, 8, 5, 64)
+            expect(at('phase')).to_have_text('Tamamlandı')
+            print('PASS line test of a healthy board and of a held STB pin, then a run')
             # A board without a working crystal never opens its CAN port.
             at('port').click()
             probe, state = 1, boards[1].read(0x3800000C)

@@ -365,10 +365,10 @@ $('downloadTrace').onclick = () => {
     'CAN-FD-izleme.csv',
   );
 };
-async function copyText(text) {
+async function copyText(text, done = 'HEX verisi kopyalandı.') {
   try {
     await navigator.clipboard.writeText(text);
-    toast('HEX verisi kopyalandı.');
+    toast(done);
   } catch {
     toast('Kopyalama izni kapalı. Metni seçip Ctrl+C kullanın.');
   }
@@ -564,6 +564,34 @@ function scan() {
   scanUntil = clock() + 900;
   paint();
 }
+// Reads the pins of N01 through the ST-LINK. This separates a fault on the
+// board from one in the software, which the counters alone cannot do.
+async function lineTest() {
+  const link = serial,
+    list = used();
+  if (!wireTrace() || !link.gateway || busy()) return;
+  modal('Hat testi · N01', '<p id="probeText" class="lines">Ölçülüyor…</p><button class="btn" id="probeCopy" hidden>Sonucu kopyala</button>');
+  const lines = [];
+  for (const l of list) {
+    // Give the board something to send, then look at what became of it.
+    l.bench.command(OP.SCAN, { route: l.route });
+    await pause(300);
+    try {
+      const off = !!l.bench.visible(link.gateway.id)?.off;
+      const r = await limit(link.port.report(l.route, off), 4000, 'ST-LINK yanıt vermedi.');
+      lines.push(busName(l.route) + ': ' + r.text + '\nTanı kodu: ' + r.code);
+    } catch (e) {
+      lines.push(busName(l.route) + ': ölçülemedi. ' + e.message);
+    }
+  }
+  const text = lines.join('\n\n');
+  lines.forEach((x) => log('Hat testi · ' + x.replace('\n', ' · ')));
+  if (!$('probeText')) return;
+  set('probeText', text);
+  show('probeCopy', true);
+  $('probeCopy').onclick = () => copyText(text, 'Hat testi sonucu kopyalandı.');
+}
+$('probe').onclick = lineTest;
 $('scan').onclick = () => {
   changeSettings();
   scan();
@@ -1249,7 +1277,7 @@ function lonely(l) {
     ? ' N01 gönderiyor ama hiçbir kart duymuyor (TEC ' +
         g.tec +
         '). Diğer kartın beslemesini, seçicisini ve CAN_H / CAN_L bağlantısını kontrol edin.'
-    : ' N01 hatta hiç gönderemiyor (TEC 0). N01’in seçicisini ve alıcı-verici beslemesini kontrol edin.';
+    : ' N01 hatta hiç gönderemiyor (TEC 0). Nedeni için Hat testi düğmesine basın.';
 }
 function overall() {
   const list = used(),
@@ -1402,6 +1430,8 @@ function paint() {
   $('port').disabled = $('swd').disabled = $('fields').disabled = working || connecting;
   $('past').disabled = working;
   $('lab').disabled = $('defaults').disabled = working || connecting || probing;
+  show('probe', wireTrace() && !!serial.gateway);
+  $('probe').disabled = working || connecting;
   $('scan').disabled = working || abortedLink || connecting || probing || !!scanUntil;
   $('shuffle').disabled = readyNodes().length < 2;
   set('channel', list.map((l) => ROUTES[l.route]).join(' + '));
