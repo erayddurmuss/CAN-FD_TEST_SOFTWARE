@@ -26,7 +26,7 @@ Betik N01'den başlar. ST-LINK'i karta takıp Enter'a bas, sonra sıradaki karta
 bash izle.sh
 ```
 
-ST-LINK hangi karttaysa o kartın hangi kartlardan veri aldığını, saniyedeki mesaj sayısını ve kaybı gösterir. Betik açıkken ST-LINK başka karta takılabilir. Karta bir şey yazmaz.
+ST-LINK hangi karttaysa o kartın hangi kartlardan veri aldığını, saniyedeki mesaj sayısını, toplam frame sayısını ve kaybı gösterir. Toplamlar kart açıldığından beri sayılır. Betik açıkken ST-LINK başka karta takılabilir. Karta bir şey yazmaz.
 
 - **alan kart var** en az bir kartın mesajı onayladığını gösterir. Hepsinin aldığını görmek için kartlara tek tek bak.
 - **ÇİP** satırı açılıştaki kısa darbe testinin sonucudur. **Bus-off** olan kanal 100 ms arayla kendiliğinden yeniden dener.

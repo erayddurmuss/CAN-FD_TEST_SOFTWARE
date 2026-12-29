@@ -281,6 +281,12 @@ def network(folder, count):
         assert f'N{node.number:02} KARTINA BAĞLISINIZ (gönderdiği ID: 0x{0x100 + node.number:03X})' in text
         assert text.count(f'VERİ GELEN KARTLAR ({count - 1})') == 2 and 'DİKKAT' not in text, text
         assert text.count('kayıp 0 ') == 2 * (count - 1) and 'Bozuk' not in text
+        for route in (1, 2):
+            p, part = node.port(route), text[text.index(f'FDCAN{route} -'):]
+            assert f"Toplam bastığı: {p['acked']}\n" in part and f"TOPLAM GELEN FRAME: {p['received']}\n" in part, part
+            for peer in range(1, count + 1):
+                if peer != node.number:
+                    assert f"N{peer:02} 0x{0x100 + peer:03X}  50/sn toplam {p['heard'][peer - 1]} " in part, (peer, part)
         assert text.count('CAN çipi çalışıyor.') == 2 and text.count('alan kart var') == 2
     node = nodes[count // 2]
     old = node.memory()

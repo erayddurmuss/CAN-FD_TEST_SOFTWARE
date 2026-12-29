@@ -55,7 +55,7 @@ kanal() { # $1: 1 veya 2
   hiz=$((((s[t + 2] - e[t + 2]) * 1000 + sure / 2) / sure))
   if [ ${s[t]} -eq 3 ]; then echo "Gönderme: DURDU, donanım hatası."
   elif [ ${s[t]} -eq 2 ]; then echo "Gönderme: DURDU, kristal hatası."
-  elif [ $hiz -gt 0 ]; then echo "Gönderme: saniyede $hiz mesaj basıyor, alan kart var."
+  elif [ $hiz -gt 0 ]; then echo "Gönderme: saniyede $hiz mesaj basıyor, alan kart var. Toplam bastığı: ${s[t + 2]}"
   elif [ ${s[t]} -eq 4 ] || [ ${s[t + 12]} -gt ${e[t + 12]} ]; then echo "Gönderme: Bus-off oluyor, yeniden deniyor."
   else echo "Gönderme: basmaya çalışıyor, alan kart YOK."; fi
   # Bu kartın kendi hataları. Artı işaretli sayı, son ölçümden beri olandır.
@@ -63,12 +63,13 @@ kanal() { # $1: 1 veya 2
   if [ ${#gelen[@]} -eq 0 ]; then echo "VERİ GELEN KART YOK."
   else
     echo "VERİ GELEN KARTLAR (${#gelen[@]}): $(liste "${gelen[@]}")"
+    echo "TOPLAM GELEN FRAME: ${s[t + 5]}"
     for n in "${gelen[@]}"; do
       fark=$((s[dogru + n - 1] - e[dogru + n - 1]))
-      printf '  N%02d 0x%03X %3d/sn kayıp %-6d' $n $((0x100 + n)) $(((fark * 1000 + sure / 2) / sure)) ${s[kayip + n - 1]}
-      satir=$((satir + 1)); [ $((satir % 3)) -eq 0 ] && echo
+      printf '  N%02d 0x%03X %3d/sn toplam %-9d kayıp %-6d' $n $((0x100 + n)) $(((fark * 1000 + sure / 2) / sure)) ${s[dogru + n - 1]} ${s[kayip + n - 1]}
+      satir=$((satir + 1)); [ $((satir % 2)) -eq 0 ] && echo
     done
-    [ $((satir % 3)) -ne 0 ] && echo
+    [ $((satir % 2)) -ne 0 ] && echo
   fi
   [ -n "$yavas" ] && echo "50'DEN AZ GELEN:$yavas"
   [ ${#susan[@]} -gt 0 ] && echo "ÖNCE GELDİ, ŞİMDİ GELMİYOR: $(liste "${susan[@]}")"
