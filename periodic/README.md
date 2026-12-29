@@ -67,9 +67,12 @@ TIM2 sayacı ana döngüde okunur. TX kesirli süreleri biriktirir. Gecikme olur
 
 IAR ile derlenen projeyi C-SPY'da çalıştırıp **Live Watch** penceresinde `periodic_stats` değişkenini izle. Hazır HEX ile yalnızca veri akışını izlemek için haricî CAN FD analizörü de kullanılabilir.
 
-- `state` için 0 başlangıç, 1 aktif, 2 saat hatası, 3 çevrebirim hatası, 4 Bus-Off, 5 bekleyen gönderimde 100 ms zaman aşımı anlamına gelir. Bus-Off veya zaman aşımında iki STB de beklemeye alınır. Sebebi giderip kartı sıfırla.
+- `state` için 0 başlangıç, 1 aktif, 2 saat hatası, 3 çevrebirim hatası, 4 Bus-Off, 5 bekleyen gönderimde 100 ms zaman aşımı anlamına gelir. Bus-Off veya zaman aşımında alıcı-verici uyanık kalır, kart 100 ms sonra kendiliğinden yeniden dener. Kartı sıfırlamak gerekmez. Yalnızca saat ve çevrebirim hatasında iki STB beklemeye alınır.
 - `tx_enqueued` kuyruğa girenleri, `tx_confirmed` denetleyicinin başarılı bildirdiği gönderimleri, `tx_failed` hataları, `tx_skipped` atlanan periyotları sayar. ACK tek başına istenen alıcının içeriği doğruladığını göstermez.
 - `rx_total` alınan çerçeveleri, `rx_ok` başlığı ve tüm baytları doğru olanları sayar. `rx_header_error`, `rx_payload_error` ve `rx_overrun` hata sayaçlarıdır. Donanım filtresi yalnızca seçilen standart ID'yi kabul eder. Sabit desen sıra numarası taşımadığı için alıcı tek başına paket kaybını ölçemez.
+- `bus_offs` Bus-Off sayısıdır. `pins`, açılışta gönderme ucuna verilen 8 kısa darbenin sonucudur (her biri en çok 5 µs): `0x5401` sağlam, `0x5402` alıcı ucu boşta bile 0, `0x5403` çip cevap vermiyor (besleme, seçici veya TX bağlantısı), `0x5404` hat geç bırakıyor (sonlandırma). `release_us` hattın bırakma süresi, `stb_level` çipi uyandıran STB seviyesidir.
+- Linux'ta [izle.sh](../linux/izle.sh) bu sayaçları ST-LINK ve STM32CubeProgrammer ile okuyup sonucu yazar. Karta bir şey yazmaz. Adres hazır HEX dosyalarına göredir (`0x20000208`), IAR ile derlenen dosyada değişebilir.
+- Açılıştaki darbeler hatta da çıkar. Çalışan bir hatta kart açılırsa o anki bir mesaj bozulabilir.
 - `tec` ve `rec` CAN hata sayaçlarını, `lec` ve `dlec` son gözlenen nominal ve veri fazı hata kodlarını gösterir.
 
 ## Komut satırından derleme ve doğrulama

@@ -3,6 +3,8 @@
 Boot from flash, use ELF only for symbol locations, drive TIM2 in microseconds
 and transfer FDCAN message RAM between two Cortex-M7 instances. Registers are
 idealized. This does not model wire timing, arbitration or a physical ACK.
+The pulse test at start meets modelled transceivers: good, dead, held low,
+slow to release, and one whose STB line is inverted.
 """
 import argparse
 from collections import namedtuple
@@ -23,7 +25,9 @@ RCC, PWR, TIMER = 0x58024400, 0x58024800, 0x40000000
 GPIOA, GPIOB, GPIOC, GPIOD = 0x58020000, 0x58020400, 0x58020800, 0x58020C00
 CAN, RAM = 0x4000A000, 0x4000AC00
 Stats = namedtuple('Stats', 'state tx_enqueued tx_confirmed tx_failed tx_skipped '
-                   'rx_total rx_ok rx_header_error rx_payload_error rx_overrun tec rec lec dlec')
+                   'rx_total rx_ok rx_header_error rx_payload_error rx_overrun tec rec lec dlec '
+                   'bus_offs pins release_us stb_level')
+PINS = {'good': 0x5401, 'held': 0x5402, 'dead': 0x5403, 'slow': 0x5404, 'inverted': 0x5401}
 DLC = (0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64)
 # Reference H723ZG data timing (prescaler, SJW, Seg1, Seg2).
 TIMING = {2: (2, 4, 15, 4), 5: (1, 4, 11, 4), 8: (1, 2, 7, 2)}
@@ -32,7 +36,10 @@ START = 0xFFFFF000
 
 
 class Board:
-    def __init__(self, path, channel, mbps, tx, identifier):
+    def __init__(self, path, channel, mbps, tx, identifier, bus='good'):
+        self.bus, self.pulses, self.late = bus, 0, 0
+        self.port, self.rx = (GPIOD, 1) if channel == 1 else (GPIOB, 1 << 12)
+        self.stb_port = GPIOB if channel == 1 else GPIOA
         with path.with_suffix('.elf').open('rb') as stream:
             table = ELFFile(stream).get_section_by_name('.symtab')
             self.sym = {s.name: s['st_value'] for s in table.iter_symbols()}
@@ -55,6 +62,9 @@ class Board:
         cpu.hook_add(UC_HOOK_MEM_READ, self.clock_ready, begin=RCC, end=PWR + 32)
         for gpio in (GPIOA, GPIOB):
             cpu.hook_add(UC_HOOK_MEM_WRITE, self.set_stb, begin=gpio+0x18, end=gpio+0x1b)
+        cpu.hook_add(UC_HOOK_MEM_WRITE, self.drive, begin=self.port+0x18, end=self.port+0x1b)
+        cpu.hook_add(UC_HOOK_MEM_READ, self.sample, begin=self.port+0x10, end=self.port+0x13)
+        self.write(self.port+0x10, 0 if bus == 'held' else self.rx)
         for base in (CAN, CAN+0x400):
             cpu.hook_add(UC_HOOK_MEM_WRITE, self.capture, begin=base+0xd0, end=base+0xd3)
         cpu.hook_add(UC_HOOK_MEM_WRITE, self.pop, begin=self.can+0xa8, end=self.can+0xab)
@@ -82,6 +92,26 @@ class Board:
         bit = 1 << (3 if gpio == GPIOA else 9)
         if value & (bit | (bit << 16)):
             self.stb[gpio] = bool(value & bit)
+
+    def drive(self, cpu, access, addr, size, value, ctx):
+        tx = self.rx << 1  # The TX pin follows RX on both ports.
+        if value & (tx << 16):
+            assert self.read(self.port) >> (2 * (tx.bit_length()-1)) & 3 == 1  # output
+            self.pulses += 1
+            awake = self.stb[self.stb_port] == (self.bus == 'inverted')
+            if awake and self.bus in ('good', 'slow', 'inverted'):
+                self.write(self.port+0x10, 0)
+        elif value & tx and self.bus != 'held':
+            self.late = 5 if self.bus == 'slow' and not self.read(self.port+0x10) else 0
+            if not self.late:
+                self.write(self.port+0x10, self.rx)
+
+    def sample(self, cpu, access, addr, size, value, ctx):
+        if self.late:  # each look costs a microsecond
+            self.write(TIMER+0x24, self.read(TIMER+0x24) + 1)
+            self.late -= 1
+            if not self.late:
+                self.write(self.port+0x10, self.rx)
 
     def capture(self, cpu, access, addr, size, mask, ctx):
         assert addr == self.can+0xd0 and 0 < mask <= 0x80 and not mask & (mask-1)
@@ -115,7 +145,7 @@ class Board:
         assert self.read(self.can+0xa4) == 0
 
     def run(self, start, stop):
-        self.cpu.emu_start(start | 1, stop & ~1, count=300000)
+        self.cpu.emu_start(start | 1, stop & ~1, count=3000000)
         pc = self.cpu.reg_read(UC_ARM_REG_PC)
         assert pc == stop & ~1, f'{self.path}: PC {pc:#x}, expected {stop:#x}'
 
@@ -140,7 +170,13 @@ class Board:
         assert read(RCC+0x2c) & 0x3000e == 0x30008 and read(RCC+0x50) >> 28 & 3 == 1
         assert read(TIMER+0x28) == 199 and read(TIMER) & 1
         assert read(TIMER+0x2c) == 0xffffffff
-        assert self.stb == {GPIOA: channel == 1, GPIOB: channel == 2}
+        inverted = self.bus == 'inverted'
+        awake, asleep = self.stb_port, GPIOA if channel == 1 else GPIOB
+        assert self.stb == {awake: inverted, asleep: True}
+        st = self.stats()
+        assert (st.pins, st.stb_level) == (PINS[self.bus], int(inverted)), (self.bus, st)
+        assert st.release_us >= 4 if self.bus == 'slow' else st.release_us == 0
+        assert self.pulses == {'held': 0, 'dead': 16, 'inverted': 16}.get(self.bus, 8)
         assert read(GPIOD+0x20) & 0xff == 0x99 and read(GPIOB+0x24) >> 16 & 0xff == 0x99
         assert not read(0x40004c00) and not (read(GPIOC) & (15 << 20))  # UART4/SPI3
         can = self.can
@@ -204,7 +240,40 @@ def exercise(folder, channel, mbps, hz, length, identifier, pattern):
     assert tx.stats().state == 1 and len(tx.frames) == hz+2
     tx.poll(now+100001)
     tx.poll(now+2000000)
-    assert tx.stats().state == 5 and len(tx.frames) == hz+2 and all(tx.stb.values())
+    # The stuck request is dropped. The transceiver stays awake for a new try.
+    awake = {GPIOA: channel == 1, GPIOB: channel == 2}
+    assert tx.stats().state == 1 and len(tx.frames) == hz+2 and tx.stb == awake
+    assert tx.read(tx.can+0xd4) and tx.stats().tx_failed == 2
+    tx.write(tx.can+0xcc, 0)
+    tx.write(tx.can+0xc4, 8)
+    tx.poll(now+2000000 + 1000000//hz + 1)
+    assert len(tx.frames) == hz+3
+    tx.complete(True)
+    tx.poll(now+2000000 + 1000000//hz + 2)
+    assert tx.stats().tx_confirmed == hz+1
+
+    # Bus-Off as the hardware reports it, twice. INIT is cleared after a pause
+    # and sending starts again once the controller has recovered.
+    now += 3000000
+    for turn in (1, 2):
+        sent = len(tx.frames)
+        tx.write(tx.can+0x44, 128)
+        tx.write(tx.can+0x18, tx.read(tx.can+0x18) | 1)
+        tx.poll(now)
+        assert tx.stats().state == 4 and tx.stats().bus_offs == turn and tx.stb == awake
+        tx.poll(now+99999)
+        assert tx.read(tx.can+0x18) & 1
+        tx.poll(now+100001)
+        assert not tx.read(tx.can+0x18) & 1 and tx.stats().state == 4
+        tx.poll(now+200002)
+        assert tx.stats().state == 4  # still counting idle sequences
+        tx.write(tx.can+0x44, 0)
+        tx.poll(now+300003)
+        assert tx.stats().state == 1 and len(tx.frames) == sent
+        tx.poll(now+300003 + 1000000//hz + 1)
+        assert len(tx.frames) == sent+1
+        tx.complete(True)
+        now += 1000000
 
     # Deliberately inject bad frames directly in RX RAM, bypassing ID filters.
     for i, byte in enumerate([2, 3, 6, 6, 6]):
@@ -225,9 +294,18 @@ def exercise(folder, channel, mbps, hz, length, identifier, pattern):
     rx.write(rx.can+0x50, 0)
     rx.write(rx.can+0x44, 128)
     rx.poll(1000400)
-    assert rx.stats().state == 4 and all(rx.stb.values()) and not rx.frames
+    assert rx.stats().state == 4 and rx.stb == awake and not rx.frames
+    rx.write(rx.can+0x44, 0)
+    rx.poll(1100500)
+    assert rx.stats().state == 1
+    ok = rx.stats().rx_ok
+    rx.receive(raw, 1100600)
+    assert rx.stats().rx_ok == ok+1
+    for bus in ('dead', 'held', 'slow', 'inverted'):
+        Board(prefix/'TX.hex', channel, mbps, True, identifier, bus)
+        Board(prefix/'RX.hex', channel, mbps, False, identifier, bus)
     print(f'PASS FDCAN{channel} {mbps} Mbit/s, {hz} Hz, {length} B, ID {identifier:#05x}, '
-          f'{pattern:#04x}: {hz} TX/RX, rollover, late/cancelled/stuck TX, malformed RX, Bus-Off')
+          f'{pattern:#04x}: {hz} TX/RX, rollover, late/cancelled/stuck TX, malformed RX, Bus-Off recovery, five transceivers')
 
 
 def main():

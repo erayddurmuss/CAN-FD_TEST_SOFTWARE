@@ -26,6 +26,9 @@ static FDCAN_HandleTypeDef *const can = &hfdcan1;
 #else
 static FDCAN_HandleTypeDef *const can = &hfdcan2;
 #endif
+#define RETRY_US 100000u /* pause after a Bus-Off or a stuck request */
+static uint32_t paused_us;
+
 /* The HAL accesses whole words even for short CAN FD payloads. */
 static uint8_t data[64];
 
@@ -38,10 +41,17 @@ static uint32_t payload_dlc(void)
     return 0; /* Invalid lengths are already rejected by periodic_config.h. */
 }
 
-static void stop(enum PeriodicState reason)
+static void set_stb(GPIO_PinState level)
 {
-    HAL_GPIO_WritePin(CAN1_STB_GPIO_Port, CAN1_STB_Pin, GPIO_PIN_SET);
-    HAL_GPIO_WritePin(CAN2_STB_GPIO_Port, CAN2_STB_Pin, GPIO_PIN_SET);
+#if PERIODIC_CHANNEL == 1
+    HAL_GPIO_WritePin(CAN1_STB_GPIO_Port, CAN1_STB_Pin, level);
+#else
+    HAL_GPIO_WritePin(CAN2_STB_GPIO_Port, CAN2_STB_Pin, level);
+#endif
+}
+
+static void drop_pending(void)
+{
 #if PERIODIC_ROLE == PERIODIC_TX
     if (pending) {
         (void)HAL_FDCAN_AbortTxRequest(can, pending);
@@ -49,7 +59,124 @@ static void stop(enum PeriodicState reason)
         pending = 0;
     }
 #endif
+}
+
+static void stop(enum PeriodicState reason)
+{
+    HAL_GPIO_WritePin(CAN1_STB_GPIO_Port, CAN1_STB_Pin, GPIO_PIN_SET);
+    HAL_GPIO_WritePin(CAN2_STB_GPIO_Port, CAN2_STB_Pin, GPIO_PIN_SET);
+    drop_pending();
     periodic_stats.state = reason;
+}
+
+/* A bus fault. The transceiver stays awake and the board tries again. */
+static void pause(enum PeriodicState reason)
+{
+    drop_pending();
+    paused_us = TIM2->CNT;
+    periodic_stats.state = reason;
+}
+
+static void resume(void)
+{
+    const uint32_t now = TIM2->CNT;
+    if (now - paused_us < RETRY_US) return;
+    paused_us = now;
+    if (can->Instance->CCCR & FDCAN_CCCR_INIT) {
+        /* Hardware sets INIT on Bus-Off. Recovery takes 129 idle sequences
+         * from here, so look again after the next pause. */
+        CLEAR_BIT(can->Instance->CCCR, FDCAN_CCCR_INIT);
+        return;
+    }
+    if (can->Instance->PSR & FDCAN_PSR_BO) return;
+#if PERIODIC_ROLE == PERIODIC_TX
+    schedule.last_us = now;
+    schedule.remainder = 0;
+#endif
+    periodic_stats.state = PERIODIC_ACTIVE;
+}
+
+#if PERIODIC_CHANNEL == 1
+#define PIN_PORT GPIOD
+#define PIN_RX 0u
+#define PIN_TX 1u
+#else
+#define PIN_PORT GPIOB
+#define PIN_RX 12u
+#define PIN_TX 13u
+#endif
+
+/* Every wait also ends by a count, should the timer ever stand still. */
+static void wait_us(uint32_t us)
+{
+    const uint32_t start = TIM2->CNT;
+    for (uint32_t n = 0; n < us * 200u && TIM2->CNT - start < us; ++n) { }
+}
+
+static bool wait_rx(uint32_t level, uint32_t limit_us, uint32_t *took)
+{
+    const uint32_t start = TIM2->CNT;
+    for (uint32_t n = 0; n <= limit_us * 200u; ++n) {
+        const bool reached = ((PIN_PORT->IDR >> PIN_RX) & 1u) == level;
+        *took = TIM2->CNT - start;
+        if (reached) return true;
+        if (*took >= limit_us) break;
+    }
+    return false;
+}
+
+/* Eight dominant pulses of at most 5 us through the transceiver, before the
+ * controller starts. TIM2 resolves 1 us, half a nominal bit. */
+static uint32_t pulse_test(uint32_t *answers)
+{
+    uint32_t held = 0, dead = 0, longest = 0, took;
+    PIN_PORT->BSRR = 1u << PIN_TX;
+    MODIFY_REG(PIN_PORT->MODER, 3u << (2u * PIN_TX), 1u << (2u * PIN_TX));
+    for (unsigned i = 0; i < 8; ++i) {
+        wait_us(20);
+        if (!wait_rx(1, 50, &took)) {
+            ++held;
+            continue;
+        }
+        __disable_irq();
+        PIN_PORT->BSRR = 1u << (PIN_TX + 16u);
+        const bool answered = wait_rx(0, 5, &took);
+        PIN_PORT->BSRR = 1u << PIN_TX;
+        if (answered) {
+            (void)wait_rx(1, 50, &took);
+            if (took > longest) longest = took;
+        } else {
+            ++dead;
+        }
+        __enable_irq();
+    }
+    MODIFY_REG(PIN_PORT->MODER, 3u << (2u * PIN_TX), 2u << (2u * PIN_TX));
+    *answers = 8u - held - dead;
+    periodic_stats.release_us = longest;
+    if (held > 4) return PINS_HELD;
+    if (dead > 4) return PINS_DEAD;
+    return longest >= 2 ? PINS_SLOW : PINS_OK;
+}
+
+/* STB low is normal mode for both transceivers. Should the board invert that
+ * line, only the other level answers, and then to every pulse. */
+static void wake_transceiver(void)
+{
+    uint32_t answers;
+    set_stb(GPIO_PIN_RESET);
+    wait_us(100);
+    periodic_stats.pins = pulse_test(&answers);
+    if (periodic_stats.pins != PINS_DEAD) return;
+    set_stb(GPIO_PIN_SET);
+    wait_us(100);
+    const uint32_t other = pulse_test(&answers);
+    if (answers == 8) {
+        periodic_stats.pins = other;
+        periodic_stats.stb_level = 1;
+        return;
+    }
+    set_stb(GPIO_PIN_RESET);
+    wait_us(100);
 }
 
 /* Use the PLL1Q selection already made by the generated FDCAN MSP.
@@ -185,15 +312,11 @@ void periodic_init(void)
         stop(PERIODIC_CLOCK_ERROR);
         return;
     }
+    wake_transceiver();
     if (!configure_can()) {
         stop(PERIODIC_IO_ERROR);
         return;
     }
-#if PERIODIC_CHANNEL == 1
-    HAL_GPIO_WritePin(CAN1_STB_GPIO_Port, CAN1_STB_Pin, GPIO_PIN_RESET);
-#else
-    HAL_GPIO_WritePin(CAN2_STB_GPIO_Port, CAN2_STB_Pin, GPIO_PIN_RESET);
-#endif
 #if PERIODIC_ROLE == PERIODIC_TX
     schedule.last_us = TIM2->CNT;
 #endif
@@ -214,7 +337,7 @@ static void transmit(uint32_t now)
             ++periodic_stats.tx_failed;
             pending = 0;
         } else if (now - queued_us >= 100000u) {
-            stop(PERIODIC_TX_TIMEOUT);
+            pause(PERIODIC_TX_TIMEOUT);
             return;
         }
     }
@@ -264,6 +387,10 @@ static void receive(void)
 
 void periodic_poll(void)
 {
+    if (periodic_stats.state == PERIODIC_BUS_OFF || periodic_stats.state == PERIODIC_TX_TIMEOUT) {
+        resume();
+        return;
+    }
     if (periodic_stats.state != PERIODIC_ACTIVE) return;
     const uint32_t psr = can->Instance->PSR, ecr = can->Instance->ECR;
     const uint32_t lec = psr & FDCAN_PSR_LEC;
@@ -273,7 +400,8 @@ void periodic_poll(void)
     periodic_stats.tec = ecr & FDCAN_ECR_TEC;
     periodic_stats.rec = (ecr & (FDCAN_ECR_REC | FDCAN_ECR_RP)) >> FDCAN_ECR_REC_Pos;
     if (psr & FDCAN_PSR_BO) {
-        stop(PERIODIC_BUS_OFF);
+        ++periodic_stats.bus_offs;
+        pause(PERIODIC_BUS_OFF);
         return;
     }
 #if PERIODIC_ROLE == PERIODIC_TX
