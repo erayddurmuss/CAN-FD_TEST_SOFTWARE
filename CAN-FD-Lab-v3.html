@@ -2126,7 +2126,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     </main>
     <footer>
       <span id="footerMode">Sanal ağ · Fiziksel ölçüm yapılmıyor</span><span id="channel"></span
-      ><span class="right">CAN FD · 29 bit</span><span>Nominal 500 kbit/s</span><span>v3.3.2</span>
+      ><span class="right">CAN FD · 29 bit</span><span>Nominal 500 kbit/s</span><span>v3.3.3</span>
     </footer>
     <dialog id="dialog">
       <div class="pane-title">
@@ -2927,10 +2927,18 @@ class StlinkPort {
       return 'işlemcinin alıcı ucu (' + (r.route === 1 ? 'PD0' : 'PB12') +
         ') boşta, alıcı-vericiye bağlı değil. Seçici MCP2518FD tarafında olabilir.';
     if (r.low)
-      return 'alıcı-verici hattı sürekli dolu gösteriyor. Çipin VCC beslemesini, CAN_H–CAN_L kısa devresini ve hatta takılı diğer kartları kontrol edin.';
+      return 'alıcı-verici hattı sürekli dolu gösteriyor. Hatta takılı diğer kartları, CAN_H / CAN_L bağlantısını ve işlemcinin alıcı ucunu kontrol edin.';
     if (!r.txHigh && !r.waiting) return 'işlemcinin gönderme ucu sürekli 0. Uçtaki kısa devreyi kontrol edin.';
+    // TCAN1472 below its VCC limit reports an idle bus and drives nothing, so
+    // the missing supply looks like this and not like a held bus.
     if (r.off || r.status & 128)
-      return 'Bus-Off. Alıcı-verici cevap veriyor ama kart kendi sinyalini okuyamıyor. 120 Ω dirençleri ve gönderme ucunu kontrol edin.';
+      return (
+        'Bus-Off. Kart gönderiyor ama kendi sinyalini geri okuyamıyor. Alıcı-vericinin ' +
+        (r.route === 1 ? '5 V' : '3,3 V') +
+        ' beslemesini, 120 Ω dirençleri, CAN_H–CAN_L kısa devresini ve gönderme ucunu (' +
+        (r.route === 1 ? 'PD1' : 'PB13') +
+        ') kontrol edin.'
+      );
     return '';
   }
   async portReport(route) {
