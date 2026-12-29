@@ -11,24 +11,44 @@ P="$(find / -type f -name STM32_Programmer_CLI 2>/dev/null | head -1)"
 [ -z "$P" ] && echo "Yükleme programı (STM32_Programmer_CLI) bulunamadı." && exit 1
 boylar=(0 1 2 3 4 5 6 7 8 12 16 20 24 32 48 64)
 
-# Sayaçlar (nodes.h), ardından iki kanalın alma kuyruğu: 64 paket, her biri
-# 2 başlık ve 16 veri kelimesi. RXF0S sıradaki yazma yerini verir.
-oku() {
-  s=(); k1=(); k2=(); yer1=; yer2=
-  local adres sayilar
+# Çıktıdaki "0xADRES : SAYI SAYI ..." parçalarını toplar. Renk kodları ve
+# satır başındaki başka yazılar atlanır.
+cek() { # adres boy [adres boy ...]
+  local istek=() adres sayilar
+  while [ $# -gt 0 ]; do istek+=(-r32 $1 $2); shift 2; done
+  cikti=$("$P" -c port=SWD mode=HOTPLUG "${istek[@]}" </dev/null 2>&1 | tr -d '\r' | sed 's/\x1b\[[0-9;]*[A-Za-z]//g')
   while read -r adres sayilar; do
     case ${adres^^} in
       0X38*) s+=($sayilar) ;;
-      0X4000A0A4) yer1=$sayilar ;;
-      0X4000A4A4) yer2=$sayilar ;;
       0X4000[AB]*) k1+=($sayilar) ;;
       0X4000[CD]*) k2+=($sayilar) ;;
     esac
-  done < <("$P" -c port=SWD mode=HOTPLUG -r32 0x38000000 784 -r32 0x4000A0A4 4 -r32 0x4000A4A4 4 \
-    -r32 0x4000AC04 4608 -r32 0x4000C004 4608 </dev/null 2>&1 | tr -d '\r' | sed 's/ *: */ /')
-  [ ${#s[@]} -eq 196 ] && [ ${#k1[@]} -eq 1152 ] && [ ${#k2[@]} -eq 1152 ] && [ -n "$yer1$yer2" ] || return 1
+  done < <(grep -oE '0x[0-9A-Fa-f]{8} *: *[0-9A-Fa-f]{8}( +[0-9A-Fa-f]{8})*' <<<"$cikti" | tr ':' ' ')
+}
+
+# Sayaçlar (nodes.h) ve iki kanalın mesaj hafızası: 1 süzgeç kelimesi, sonra
+# 64 paketlik alma kuyruğu. Her paket 2 başlık ve 16 veri kelimesidir.
+ayri=
+oku() { # 1: kart okunamadı, 2: sayaçlar okundu, paketler okunamadı
+  s=(); k1=(); k2=()
+  [ -z "$ayri" ] && cek 0x38000000 784 0x4000AC00 4624 0x4000C000 4624
+  if [ ${#s[@]} -ne 196 ] || [ ${#k1[@]} -ne 1156 ] || [ ${#k2[@]} -ne 1156 ]; then
+    # Hepsi birden olmadıysa izle.sh gibi tek tek iste.
+    s=(); k1=(); k2=()
+    cek 0x38000000 784
+    [ ${#s[@]} -eq 196 ] || return 1
+    cek 0x4000AC00 4624
+    [ ${#k1[@]} -eq 1156 ] || return 2
+    cek 0x4000C000 4624
+    [ ${#k2[@]} -eq 1156 ] || return 2
+    ayri=1
+  fi
   local i
   for i in {0..195}; do s[i]=$((16#${s[i]})); done
+}
+
+ayrinti() { # programın kendi hata satırı ve okunan sayılar
+  echo "Ayrıntı: ${#s[@]}/${#k1[@]}/${#k2[@]} $(grep -i 'error' <<<"$cikti" | head -1)"
 }
 
 paket() { # $1: kuyruktaki ilk kelimenin yeri, $2: bayt sayısı
@@ -44,16 +64,14 @@ paket() { # $1: kuyruktaki ilk kelimenin yeri, $2: bayt sayısı
 }
 
 kanal() { # $1: 1 veya 2
-  local t=$((4 + 96 * ($1 - 1) + 16)) yer i j n fark durum say=0
+  local t=$((4 + 96 * ($1 - 1) + 16)) j n fark durum say=0
   local -a son=()
-  if [ $1 -eq 1 ]; then k=("${k1[@]}"); yer=$yer1; else k=("${k2[@]}"); yer=$yer2; fi
-  yer=$(((16#$yer >> 16) & 63))
-  # Yeniden eskiye git, her kartın ilk rastlanan paketi en yenisidir.
-  for ((i = 1; i <= 64; ++i)); do
-    j=$((((yer - i + 64) % 64) * 18))
+  if [ $1 -eq 1 ]; then k=("${k1[@]}"); else k=("${k2[@]}"); fi
+  # Her kartın sıra numarası en büyük olan paketi en yenisidir.
+  for ((j = 1; j < 1153; j += 18)); do
     n=$((((16#${k[j]} >> 18) & 0x7FF) - 0x100))
     [ $(((16#${k[j + 1]} >> 16) & 15)) -eq 0 ] || [ $n -lt 1 ] || [ $n -gt 40 ] && continue
-    [ -z "${son[n]}" ] && son[n]=$j
+    if [ -z "${son[n]}" ] || [ $((16#${k[j + 2]})) -gt $((16#${k[son[n] + 2]})) ]; then son[n]=$j; fi
   done
   echo "---------- FDCAN$1 ----------"
   for n in {1..40}; do
@@ -79,8 +97,14 @@ yaz() { [ -t 1 ] && printf '\033[H\033[2J'; echo "$1"; }
 e=()
 for ((tur = 0; ${TUR:-0} == 0 || tur <= ${TUR:-0}; ++tur)); do
   [ $tur -gt 0 ] && sleep 1
-  if ! oku; then
-    yaz "KART OKUNAMADI. Kartın gücüne ve ST-LINK'e bakın, Chrome'u ve CubeIDE'de açık debug'ı kapatın. Yeniden deniyorum..."
+  oku; sonuc=$?
+  if [ $sonuc -eq 1 ]; then
+    yaz "KART OKUNAMADI. Kartın gücüne ve ST-LINK'e bakın, açık kalan izlemeyi, Chrome'u ve debug'ı kapatın. Yeniden deniyorum...
+$(ayrinti)"
+    e=(); continue
+  elif [ $sonuc -eq 2 ]; then
+    yaz "KART OKUNDU AMA PAKETLERİN BULUNDUĞU HAFIZA OKUNAMADI. Yeniden deniyorum...
+$(ayrinti)"
     e=(); continue
   fi
   if [ ${s[0]} -ne $((0x3034504E)) ] || [ ${s[1]} -lt 1 ] || [ ${s[1]} -gt 40 ]; then

@@ -80,7 +80,7 @@ class Node(Board):
             def release(cpu, access, addr, size, value, ctx, can=can):
                 level = self.read(can + 0xA4)
                 assert value == level >> 8 & 63
-                self.write(can + 0xA4, level & 63 << 16 | ((value + 1) % 64) << 8 | (level & 127) - 1)
+                self.write(can + 0xA4, ((value + 1) % 64) << 8 | (level & 127) - 1)
 
             def control(cpu, access, addr, size, value, ctx, can=can):
                 if not value & 1:
@@ -114,7 +114,7 @@ class Node(Board):
     def memory(self):
         """The areas that veri.sh reads, by address."""
         return {a: struct.unpack(f'<{n // 4}I', self.cpu.mem_read(a, n)) for a, n in
-                ((BOX, 784), (0x4000A0A4, 4), (0x4000A4A4, 4), (0x4000AC04, 4608), (0x4000C004, 4608))}
+                ((BOX, 784), (0x4000AC00, 4624), (0x4000C000, 4624))}
 
     def port(self, route):
         w = self.words()[4 + 96 * (route - 1):][:96]
@@ -127,7 +127,7 @@ class Node(Board):
         assert fill < 64, f'N{self.number:02} FIFO overflow'
         ram = RAM + (self.read(can + 0xA0) & 0xFFFC)
         self.cpu.mem_write(ram + 72 * ((get + fill) % 64), raw)
-        self.write(can + 0xA4, ((get + fill + 1) % 64) << 16 | get << 8 | fill + 1)
+        self.write(can + 0xA4, get << 8 | fill + 1)
 
 
 class Buses:
@@ -182,30 +182,49 @@ class Buses:
                     node.poll(self.now)
 
 
-def show(*dumps, name='izle.sh', only=None):
+CLI = r"""#!/bin/bash
+# Stands in for STM32_Programmer_CLI. STYLE: colour, single or noram.
+[ "$1 $2 $3" = "-c port=SWD mode=HOTPLUG" ] || exit 9
+shift 3; cd "$(dirname "$0")"
+[ "$STYLE" = single ] && [ $# -gt 3 ] && echo "Error: Wrong command" && exit 1
+n=$(cat n 2>/dev/null || echo 0)
+while [ $# -gt 0 ]; do
+  [ "$1" = -r32 ] || exit 9
+  [ -e unreadable_$n ] && echo "Error: No STM32 target found!" && echo $((n+1)) >n && exit 1
+  [ "$STYLE" = noram ] && [ $2 != 0x38000000 ] && echo "Error: Data read failed" && exit 1
+  [ "$(cat ${n}_$2.size)" = "$3" ] || exit 9
+  echo "  Address:      : $2"; echo "  Size          : $3 Bytes"; echo
+  if [ "$STYLE" = colour ]; then sed 's/^/\x1b[0m\x1b[32m /; s/$/\x1b[0m/' ${n}_$2; else cat ${n}_$2; fi
+  last=$2; shift 3
+done
+# The next dump follows once all areas of this one were read.
+{ [ ! -e ${n}_0x4000C000 ] || [ $last = 0x4000C000 ]; } && echo $((n+1)) >n
+exit 0
+"""
+
+
+def show(*dumps, name='izle.sh', only=None, style=''):
     """What a script prints for these consecutive reads."""
     with TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         for i, words in enumerate(dumps):
-            lines = [] if words else ['Error: No STM32 target found!']
-            areas = words if isinstance(words, dict) else {BOX: words or ()}
-            for start, area in areas.items():
-                lines += [f'  Address:      : 0x{start:08X}', f'  Size          : {4 * len(area)} Bytes', '']
-                lines += ['0x%08X : ' % (start + 4 * j) + ' '.join('%08X' % w for w in area[j:j + 4]) + '\r'
-                          for j in range(0, len(area), 4)]
-            (tmp / str(i)).write_text('\n'.join(lines) + '\n')
+            if not words:
+                (tmp / f'unreadable_{i}').touch()
+                continue
+            for start, area in (words if isinstance(words, dict) else {BOX: words}).items():
+                (tmp / f'{i}_0x{start:08X}').write_text(''.join(
+                    '0x%08X : ' % (start + 4 * j) + ' '.join('%08X' % w for w in area[j:j + 4]) + '\r\n'
+                    for j in range(0, len(area), 4)))
+                (tmp / f'{i}_0x{start:08X}.size').write_text(str(4 * len(area)))
         cli = tmp / 'STM32_Programmer_CLI'
-        extra = '' if name == 'izle.sh' else \
-            ' -r32 0x4000A0A4 4 -r32 0x4000A4A4 4 -r32 0x4000AC04 4608 -r32 0x4000C004 4608'
-        cli.write_text(f'#!/bin/bash\n[ "$*" = "-c port=SWD mode=HOTPLUG -r32 0x38000000 784{extra}" ] || exit 9\n'
-                       f'n=$(cat {tmp}/n 2>/dev/null || echo 0); echo $((n+1)) >{tmp}/n; cat {tmp}/$n\n')
+        cli.write_text(CLI)
         cli.chmod(0o755)
         script = tmp / name
         script.write_text((SCRIPTS / name).read_text().replace('find / ', f'find {tmp} ').replace('sleep 1', 'sleep 0'))
         turns = str(len(dumps) - 1)
         argument = [turns] if name == 'izle.sh' else [only] if only else []
         done = subprocess.run(['bash', script, *argument], capture_output=True, text=True, timeout=60,
-                              env=dict(os.environ, TUR=turns))
+                              env=dict(os.environ, TUR=turns, STYLE=style))
         assert done.returncode == 0 and not done.stderr, done.stderr
         return done.stdout
 
@@ -300,6 +319,14 @@ def faults(folder):
     bus.run(200000)
     text = show(old, b.memory(), name='veri.sh', only='03')
     assert {r: list(ids) for r, ids in matrices(text).items()} == {2: [0x103], 1: []} and 'Veri gelmiyor' in text, text
+    now = b.memory()
+    for style in ('colour', 'single'):
+        assert show(old, now, name='veri.sh', style=style) == show(old, now, name='veri.sh'), style
+    text = show(old, now, name='veri.sh', style='noram')
+    assert 'KART OKUNDU AMA' in text and 'Ayrıntı: 196/0/0 Error: Data read failed' in text, text
+    text = show(None, None, name='veri.sh')
+    assert 'KART OKUNAMADI' in text and 'Ayrıntı: 0/0/0 Error: No STM32 target found!' in text, text
+    print('PASS veri.sh copes with colour codes and with one area per call, and names a failed read')
     print('PASS dead FDCAN1 transceiver on one board: FDCAN2 of that board and FDCAN1 of the others keep working')
 
     bus.plugged[2].discard(c)
